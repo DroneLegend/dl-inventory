@@ -120,7 +120,7 @@ describe('quantity reaching zero', () => {
     expect(r.movements.slice(2).map((m) => m.value)).toEqual([-3.33, -3.34, -3.33])
     expect(r.quantity).toBe(0)
     expect(r.value).toBe(0)
-    expect(r.unitCost).toBe(3.33)
+    expect(r.unitCost).toBeCloseTo(10 / 3, 10)
   })
 
   it('uses the remembered cost for later stock', () => {
@@ -173,6 +173,13 @@ describe('cost changes', () => {
   it('sets the cost of an item with no stock', () => {
     expect(calc([], [change('2027-01-01', 1.607)])).toMatchObject({ value: 0, unitCost: 1.607 })
   })
+})
+
+it('keeps an entered cost exact through many movements', () => {
+  const shipments = Array.from({ length: 20 }, () => tx('2027-01-02', -10))
+  const r = calc([tx('2027-01-01', 420), ...shipments], [change('2027-01-01', 1.607)])
+  expect(r.unitCost).toBe(1.607)
+  expect(r).toMatchObject({ quantity: 220, value: 353.54 })
 })
 
 describe('receipts', () => {

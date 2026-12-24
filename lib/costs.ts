@@ -5,8 +5,10 @@
 // these functions; they never do their own cost math. The rules come from
 // "How cost is calculated" in docs/INVENTORY_REPORTING_SPEC.md (Stage 1).
 //
-// How it works: each item has a running quantity and a running dollar value.
-// Events are replayed in date order, and the unit cost is value ÷ quantity.
+// How it works: each item has a running quantity, unit cost and dollar value.
+// Events are replayed in date order. The unit cost changes only when an admin
+// enters a cost or stock is received with a price. Everything else leaves it
+// exactly as it was, so rounding to the cent can never make it drift.
 //
 // This file has no database code, so it can be tested on its own. Loading the
 // data is done in lib/cost-data.ts.
@@ -161,7 +163,8 @@ export function calculateItemCost(input: {
     let costChange = 0              // revaluation of stock on hand, in cents
 
     if (event.kind === 'cost_change' && newRate) {
-      // Admin set a new cost: revalue everything on hand
+      // Admin set a new cost: revalue everything on hand and keep the exact
+      // cost that was entered
       newValue = centsFor(quantity, newRate)
       costChange = newValue - value
       moved = 0
@@ -175,32 +178,24 @@ export function calculateItemCost(input: {
         // price just paid, and the difference is reported as a cost change.
         newValue = centsFor(newQuantity, newRate)
         costChange = newValue - value - moved
+        rate = newRate
       } else {
-        // Normal case: add the value paid. The average follows from it below.
+        // Normal case: add the value paid. The new unit cost is the weighted
+        // average, value ÷ quantity. This is the only place it is averaged.
         newValue = value + moved
+        rate = { cents: newValue, units: newQuantity }
       }
-      rate = newRate
     } else if (rate) {
-      // Everything else moves at the current unit cost
-      if (newQuantity === 0) {
-        newValue = 0 // the last movement takes all remaining value with it
-      } else if (quantity === 0 || quantity > 0 !== newQuantity > 0) {
-        // Starting from zero, or crossing it: the old value is used up and what
-        // is left is valued at the last known cost
-        newValue = centsFor(newQuantity, rate)
-      } else {
-        newValue = value + centsFor(event.quantity, rate)
-      }
+      // Everything else leaves the unit cost alone. The stock now on hand is
+      // valued at that cost, and the movement's value is the difference. This
+      // also covers reaching zero (all value leaves) and going below it.
+      newValue = centsFor(newQuantity, rate)
       moved = newValue - value
     }
     // (No cost known at all: only the quantity changes.)
 
     quantity = newQuantity
     value = newValue
-
-    // Unit cost = value ÷ quantity. At or below zero stock there is nothing to
-    // divide, so the last known cost is kept.
-    if (rate && quantity > 0) rate = { cents: value, units: quantity }
 
     movements.push({
       date: event.date,

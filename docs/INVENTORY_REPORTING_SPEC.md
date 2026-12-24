@@ -44,11 +44,11 @@ Older handoff documents are wrong on these points.
 - Mark an item "Exclude from inventory value." Example: MKT-002 promotional clips.
 
 ### How cost is calculated
-Each item has a running quantity and a running dollar value. Unit cost is value divided by quantity.
+Each item has a running quantity, a unit cost and a running dollar value. The unit cost changes only when an admin enters a cost change or stock is received with a price.
 
 | Event | Effect |
 |---|---|
-| Received with a price | Quantity and value both rise. The unit cost becomes the weighted average. |
+| Received with a price | Quantity and value both rise. The unit cost becomes the weighted average: value divided by quantity. |
 | Received without a price | Added at the current unit cost. |
 | Shipped or used | Removed at the current unit cost. |
 | Count adjustment | Added or removed at the current unit cost. |
@@ -56,7 +56,8 @@ Each item has a running quantity and a running dollar value. Unit cost is value 
 
 Calculation rules:
 - Process events by date. Within one day: cost changes first, then stock in, then stock out.
-- Round each movement's value to the cent and keep the running value from those rounded amounts, so reports always reconcile.
+- Shipments, adjustments and receipts without a price leave the unit cost exactly as it was. The new running value is the new quantity times the unit cost, rounded to the cent. The movement's value is the new running value minus the old one, so reports always reconcile.
+- After an admin cost change, keep the exact cost entered. Do not recalculate it from rounded values.
 - When quantity reaches zero, the last movement removes all remaining value. Remember the last unit cost for later use.
 - An item with no cost shows "No cost." It is never treated as $0. Reports exclude it from dollar totals and state how many items were excluded.
 - Negative stock is valued at the last known cost and flagged.
