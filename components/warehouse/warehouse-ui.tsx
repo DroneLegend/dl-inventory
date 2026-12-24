@@ -11,6 +11,8 @@ import { useState } from 'react'
 import { Globe } from 'lucide-react'
 import WarehouseHelp from './warehouse-help'
 import ReceiveForm from './receive-form'
+import ReceiveSetForm from './receive-set-form'
+import ChoiceSwitch from './choice-switch'
 import ShipKitsForm from './ship-kits-form'
 import ShipItemsForm from './ship-items-form'
 import StockView from './stock-view'
@@ -58,7 +60,7 @@ type Props = {
   bomItems: BomItem[]
   inventory: InventoryItem[]
   shipmentReasons: Reason[]
-  isAdmin: boolean // decided on the server; shows the price field when receiving
+  isAdmin: boolean // decided on the server; shows prices and sets when receiving
 }
 
 export type Language = 'en' | 'es'
@@ -80,11 +82,18 @@ const TABS: Tab[] = [
   { id: 'stock',      emoji: '📋', labels: { en: 'Stock',      es: 'Inventario' } },
 ]
 
+// The two ways to receive (admins only)
+const RECEIVE_TEXT = {
+  en: { label: 'What are you receiving?', items: 'Items', set: 'Receive a set' },
+  es: { label: '¿Que va a recibir?', items: 'Objetos', set: 'Recibir un juego' },
+}
+
 // ---- Main component ----------------------------------------------------------
 
 export default function WarehouseUI({ items, kitTypes, bomItems, inventory, shipmentReasons, isAdmin }: Props) {
   const [activeTab, setActiveTab] = useState<TabId>('receive')
   const [lang, setLang] = useState<Language>('en')
+  const [receiveView, setReceiveView] = useState<'items' | 'set'>('items')
 
   const inventoryForForms = inventory.map((i) => ({
     item_id: i.item_id,
@@ -154,8 +163,26 @@ export default function WarehouseUI({ items, kitTypes, bomItems, inventory, ship
       </div>
 
       {/* ---- Tab content ----------------------------------------------------- */}
+      {/* Admins can switch between single items and a set. Warehouse users
+          always get the normal form and never see the switch. */}
+      {activeTab === 'receive' && isAdmin && (
+        <div style={{ marginBottom: 12 }}>
+          <ChoiceSwitch
+            label={RECEIVE_TEXT[lang].label}
+            options={[
+              { value: 'items', label: RECEIVE_TEXT[lang].items },
+              { value: 'set', label: RECEIVE_TEXT[lang].set },
+            ]}
+            value={receiveView}
+            onChange={setReceiveView}
+          />
+        </div>
+      )}
+
       {activeTab === 'receive' && (
-        <ReceiveForm items={items} lang={lang} isAdmin={isAdmin} />
+        isAdmin && receiveView === 'set'
+          ? <ReceiveSetForm lang={lang} />
+          : <ReceiveForm items={items} lang={lang} isAdmin={isAdmin} />
       )}
 
       {activeTab === 'ship-kits' && (

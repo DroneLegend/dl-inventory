@@ -5,7 +5,7 @@
 // -----------------------------------------------------------------------------
 // Uses CSS Grid with exact fractional widths: 1fr 3fr 1fr 1.5fr 2fr
 // for SKU | Name | Unit | Qty | Notes — laser-aligned columns.
-// Admins get one more column: Price paid per unit (optional).
+// Admins get one more column: Price paid per unit, or Total paid (optional).
 //
 // - White inputs with thin 1px border, bold dark text when filled
 // - 60px rows with light-grey ledger lines between them
@@ -16,7 +16,9 @@
 import { useState, useTransition } from 'react'
 import { batchReceiveInventory } from '@/app/(protected)/warehouse/actions'
 import { todayInEastern, isFutureInEastern } from '@/lib/dates'
-import { parseCostInput } from '@/lib/costs'
+import { formatUnitCost, parseCostInput } from '@/lib/costs'
+import { receiveErrorText, unitCostFromTotal, type PriceMode } from '@/lib/receiving-sets'
+import ChoiceSwitch from './choice-switch'
 import { PackagePlus, Search, RotateCcw } from 'lucide-react'
 import type { Language } from './warehouse-ui'
 
@@ -42,13 +44,13 @@ const TEXT = {
     dateHint: 'Today is filled in for you. Change it if this came in on an earlier day.',
     futureError: 'The date cannot be in the future.',
     priceLabel: 'Price paid per unit',
+    totalLabel: 'Total paid',
+    modeLabel: 'How will you enter prices?',
+    modeUnit: 'Price per unit',
+    modeTotal: 'Total paid',
+    totalHint: 'Include shipping, tax and card fees.',
+    perUnit: (cost: string) => `${cost} per unit`,
     priceNoQty: (sku: string) => `${sku} has a price but no number. Type how many you got.`,
-    priceErrors: {
-      price_not_allowed: 'Only admins can enter prices.',
-      price_invalid: 'A price is not valid. Type a number like 12.50. It cannot be negative.',
-      price_not_saved: 'The prices could not be saved, so nothing was recorded. Please try again.',
-      price_not_undone: 'The prices could not be saved, but the items were recorded without them. Do not enter them again.',
-    },
     successMsg: (c: number, t: number) => `Saved! ${c} item${c > 1 ? 's' : ''}, ${t} total received.`,
   },
   es: {
@@ -64,13 +66,13 @@ const TEXT = {
     dateHint: 'Hoy ya esta puesto. Cambielo si llego un dia antes.',
     futureError: 'La fecha no puede ser en el futuro.',
     priceLabel: 'Precio pagado por unidad',
+    totalLabel: 'Total pagado',
+    modeLabel: '¿Como va a poner los precios?',
+    modeUnit: 'Precio por unidad',
+    modeTotal: 'Total pagado',
+    totalHint: 'Incluya envio, impuestos y cargos de tarjeta.',
+    perUnit: (cost: string) => `${cost} por unidad`,
     priceNoQty: (sku: string) => `${sku} tiene precio pero no cantidad. Escriba cuantos recibio.`,
-    priceErrors: {
-      price_not_allowed: 'Solo los administradores pueden poner precios.',
-      price_invalid: 'Un precio no es valido. Escriba un numero como 12.50. No puede ser negativo.',
-      price_not_saved: 'No se pudieron guardar los precios, asi que no se guardo nada. Intente otra vez.',
-      price_not_undone: 'No se pudieron guardar los precios, pero los objetos se guardaron sin ellos. No los escriba otra vez.',
-    },
     successMsg: (c: number, t: number) => `¡Guardado! ${c} objeto${c > 1 ? 's' : ''}, ${t} piezas.`,
   },
 }
@@ -86,8 +88,10 @@ const COL_ALIGN: React.CSSProperties['textAlign'][] = ['left', 'left', 'center',
 export default function ReceiveForm({ items, lang, isAdmin }: Props) {
   const [quantities, setQuantities] = useState<Record<string, string>>({})
   const [itemNotes, setItemNotes] = useState<Record<string, string>>({})
-  // Price paid per unit, by item id (admins only, optional)
+  // Price typed for each item, by item id (admins only, optional)
   const [prices, setPrices] = useState<Record<string, string>>({})
+  // What those prices mean: per unit, or the total paid. Applies to every item.
+  const [priceMode, setPriceMode] = useState<PriceMode>('unit')
   const [search, setSearch] = useState('')
   // The day the stock physically arrived. Defaults to today in Eastern time —
   // not the server's or the browser's time zone.
@@ -97,9 +101,10 @@ export default function ReceiveForm({ items, lang, isAdmin }: Props) {
   const [isPending, startTransition] = useTransition()
 
   const t = TEXT[lang]
+  const priceLabel = priceMode === 'total' ? t.totalLabel : t.priceLabel
   // Admins get the price column, placed just before Notes
   const cols = isAdmin
-    ? [...COLS[lang].slice(0, 4), t.priceLabel, ...COLS[lang].slice(4)]
+    ? [...COLS[lang].slice(0, 4), priceLabel, ...COLS[lang].slice(4)]
     : COLS[lang]
   const filledCount = Object.values(quantities).filter((v) => v && parseInt(v) > 0).length
 
@@ -116,6 +121,19 @@ export default function ReceiveForm({ items, lang, isAdmin }: Props) {
   function setPrice(id: string, val: string) {
     setPrices((p) => ({ ...p, [id]: val })); setError(null); setSuccess(null)
   }
+  // A price means something else after switching, so clear what was typed
+  function changePriceMode(mode: PriceMode) {
+    if (mode === priceMode) return
+    setPriceMode(mode); setPrices({}); setError(null); setSuccess(null)
+  }
+  // Calculated price per unit for a total, or null until both boxes are valid.
+  // Only shown to the admin; the server does its own division.
+  function shownUnitCost(id: string): number | null {
+    const quantity = parseInt(quantities[id] ?? '')
+    const { cost } = parseCostInput(prices[id] ?? '')
+    if (priceMode !== 'total' || cost === null || !(quantity > 0)) return null
+    return unitCostFromTotal(cost, quantity)
+  }
   function setNote(id: string, val: string) {
     setItemNotes((p) => ({ ...p, [id]: val }))
   }
@@ -130,13 +148,13 @@ export default function ReceiveForm({ items, lang, isAdmin }: Props) {
         itemId,
         quantity: parseInt(val) || 0,
         // Left out completely when there is no price
-        ...(isAdmin && prices[itemId]?.trim() ? { unitCost: prices[itemId].trim() } : {}),
+        ...(isAdmin && prices[itemId]?.trim() ? { price: prices[itemId].trim() } : {}),
       }))
       .filter((e) => e.quantity > 0)
     if (entries.length === 0) { setError(t.emptyError); return }
     // Check prices here for fast feedback; the server checks again.
-    if (entries.some((e) => e.unitCost && parseCostInput(e.unitCost).error)) {
-      setError(t.priceErrors.price_invalid); return
+    if (entries.some((e) => e.price && parseCostInput(e.price).error)) {
+      setError(receiveErrorText('price_invalid', lang)); return
     }
     const priceOnly = items.find((i) =>
       prices[i.id]?.trim() && !entries.some((e) => e.itemId === i.id))
@@ -151,10 +169,10 @@ export default function ReceiveForm({ items, lang, isAdmin }: Props) {
     }).filter(Boolean)
     startTransition(async () => {
       const result = await batchReceiveInventory({
-        entries, notes: noteParts.join(' | '), transactionDate: txDate,
+        entries, priceMode, notes: noteParts.join(' | '), transactionDate: txDate,
       })
       if (result.error) {
-        setError(result.errorCode ? t.priceErrors[result.errorCode] : result.error)
+        setError(result.errorCode ? receiveErrorText(result.errorCode, lang) : result.error)
         return
       }
       const total = entries.reduce((s, e) => s + e.quantity, 0)
@@ -220,6 +238,27 @@ export default function ReceiveForm({ items, lang, isAdmin }: Props) {
           </p>
         </div>
 
+        {/* What the typed prices mean — admins only, applies to the whole form */}
+        {isAdmin && (
+          <div style={{ marginBottom: 12 }}>
+            <ChoiceSwitch
+              label={t.modeLabel}
+              options={[
+                { value: 'unit', label: t.modeUnit },
+                { value: 'total', label: t.modeTotal },
+              ]}
+              value={priceMode}
+              onChange={changePriceMode}
+              disabled={isPending}
+            />
+            {priceMode === 'total' && (
+              <p style={{ fontSize: 12, color: '#6b7280', margin: '4px 0 0', lineHeight: 1.4 }}>
+                {t.totalHint}
+              </p>
+            )}
+          </div>
+        )}
+
         <div style={{ position: 'relative' }}>
           <Search style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)',
                            width: 18, height: 18, color: '#94a3b8', pointerEvents: 'none' }} />
@@ -255,6 +294,7 @@ export default function ReceiveForm({ items, lang, isAdmin }: Props) {
           {filtered.map((item) => {
             const val = quantities[item.id] ?? ''
             const hasValue = val && parseInt(val) > 0
+            const unitCost = shownUnitCost(item.id)
 
             return (
               <div key={item.id} style={{ ...rowGrid, background: hasValue ? '#f9fafb' : '#fff' }}>
@@ -296,7 +336,7 @@ export default function ReceiveForm({ items, lang, isAdmin }: Props) {
                   />
                 </div>
 
-                {/* Price paid per unit — admins only, optional */}
+                {/* Price per unit or total paid — admins only, optional */}
                 {isAdmin && (
                   <div style={{ padding: '0 6px' }}>
                     <input
@@ -304,7 +344,7 @@ export default function ReceiveForm({ items, lang, isAdmin }: Props) {
                       value={prices[item.id] ?? ''}
                       onChange={(e) => setPrice(item.id, e.target.value)}
                       placeholder="$"
-                      aria-label={`${t.priceLabel}: ${item.name}`}
+                      aria-label={`${priceLabel}: ${item.name}`}
                       disabled={isPending}
                       style={{
                         width: '100%', height: 36, boxSizing: 'border-box',
@@ -314,6 +354,11 @@ export default function ReceiveForm({ items, lang, isAdmin }: Props) {
                         fontFamily: 'inherit', outline: 'none',
                       }}
                     />
+                    {unitCost !== null && (
+                      <p style={{ fontSize: 11, color: '#475569', margin: '2px 0 4px', textAlign: 'center' }}>
+                        {t.perUnit(formatUnitCost(unitCost))}
+                      </p>
+                    )}
                   </div>
                 )}
 

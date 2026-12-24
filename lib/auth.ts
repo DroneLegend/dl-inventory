@@ -13,6 +13,7 @@ export type UserProfile = {
   email: string
   full_name: string | null
   role: 'admin' | 'warehouse'
+  is_active: boolean
   created_at: string
   updated_at: string
 }

@@ -18,6 +18,16 @@ import { requireAuth } from '@/lib/auth'
 import { getItemsToAlert, markAlertsSent, sendAlertEmail } from '@/lib/alerts'
 import { validateTransactionDate } from '@/lib/dates'
 import { parseCostInput } from '@/lib/costs'
+import { loadReceivingSets } from '@/lib/receiving-set-data'
+import {
+  priceOfOne,
+  sameUnitCosts,
+  splitSetPrice,
+  type ItemUnitCost,
+  type PriceMode,
+  type ReceiveErrorCode,
+  type ReceivingSet,
+} from '@/lib/receiving-sets'
 import { checkReason, MOVEMENT_ERRORS, type MovementErrorCode } from '@/lib/reasons'
 
 
@@ -71,70 +81,45 @@ export async function receiveInventory(data: {
 
 
 // =============================================================================
-// BATCH RECEIVE INVENTORY
+// SAVE RECEIPTS WITH PRICES (internal helper)
 // =============================================================================
-// Records multiple physical items arriving at once — one transaction per item.
-// Used by the "Digital Worksheet" batch receive mode where staff enter
-// quantities for many items at once and hit one big save button.
+// Creates one 'receive' transaction per line, plus the price paid for each line
+// that has one. Used by the batch receive form and by "Receive a set".
 //
-// Admins can also enter the price paid per unit. Prices go in receipt_costs,
-// a separate table that warehouse users cannot read.
+// Prices go in receipt_costs, a separate table that warehouse users cannot
+// read. If the prices fail to save, the transactions are removed again.
 
-// Lets the form show price problems in the user's language
-export type ReceiveErrorCode =
-  | 'price_not_allowed'  // someone other than an admin sent a price
-  | 'price_invalid'      // negative or not a number
-  | 'price_not_saved'    // prices failed, so the receipts were removed again
-  | 'price_not_undone'   // prices failed AND the receipts could not be removed
+// The code lets the forms show the problem in the user's language
+type ReceiveResult = { error: string | null; errorCode?: ReceiveErrorCode; sku?: string }
 
-export async function batchReceiveInventory(data: {
-  entries: { itemId: string; quantity: number; unitCost?: string }[]
-  notes: string
-  transactionDate: string
-}): Promise<{ error: string | null; errorCode?: ReceiveErrorCode }> {
-  const profile = await requireAuth()
-  const supabase = await createClient()
-
-  // Re-check the date on the server (see receiveInventory above).
-  const { date: transactionDate, error: dateError } = validateTransactionDate(data.transactionDate)
-  if (dateError) return { error: dateError }
-
+async function saveReceipts(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  data: {
+    lines: { itemId: string; quantity: number; unitCost: number | null }[]
+    notes: string | null
+    transactionDate: string
+    createdBy: string
+  }
+): Promise<ReceiveResult> {
   // Give each receipt its id now, so its price can be matched to it below
-  const entries = data.entries
-    .filter((e) => e.quantity > 0)
-    .map((e) => ({ ...e, transactionId: crypto.randomUUID() }))
+  const lines = data.lines.map((l) => ({ ...l, transactionId: crypto.randomUUID() }))
 
-  // Check every price before saving anything
-  const receiptCosts: { transaction_id: string; unit_cost: number; created_by: string }[] = []
-  for (const e of entries) {
-    if (e.unitCost === undefined || e.unitCost === '') continue // price is optional
-    if (profile.role !== 'admin') {
-      return { error: 'Only admins can enter prices.', errorCode: 'price_not_allowed' }
-    }
-    const { cost, error: costError } = parseCostInput(e.unitCost)
-    if (costError) return { error: 'A price is not valid.', errorCode: 'price_invalid' }
-    receiptCosts.push({
-      transaction_id: e.transactionId,
-      unit_cost: cost,
-      created_by: profile.id,
-    })
-  }
-
-  // Build one transaction per item that has a quantity > 0
-  const transactions = entries
-    .map((e) => ({
-      id: e.transactionId,
-      item_id: e.itemId,
-      transaction_type: 'receive' as const,
-      quantity: e.quantity,
-      notes: data.notes.trim() || null,
-      created_by: profile.id,
-      transaction_date: transactionDate,
+  const transactions = lines.map((l) => ({
+    id: l.transactionId,
+    item_id: l.itemId,
+    transaction_type: 'receive' as const,
+    quantity: l.quantity,
+    notes: data.notes,
+    created_by: data.createdBy,
+    transaction_date: data.transactionDate,
+  }))
+  const receiptCosts = lines
+    .filter((l) => l.unitCost !== null)
+    .map((l) => ({
+      transaction_id: l.transactionId,
+      unit_cost: l.unitCost,
+      created_by: data.createdBy,
     }))
-
-  if (transactions.length === 0) {
-    return { error: 'No items have a quantity entered.' }
-  }
 
   const { error } = await supabase
     .from('inventory_transactions')
@@ -168,6 +153,156 @@ export async function batchReceiveInventory(data: {
 
   revalidatePath('/warehouse')
   return { error: null }
+}
+
+
+// =============================================================================
+// BATCH RECEIVE INVENTORY
+// =============================================================================
+// Records multiple physical items arriving at once — one transaction per item.
+// Used by the "Digital Worksheet" batch receive mode where staff enter
+// quantities for many items at once and hit one big save button.
+//
+// Admins can also enter a price for each item: the price per unit or the total
+// paid. With a total, the division is done here, never in the browser.
+
+export async function batchReceiveInventory(data: {
+  entries: { itemId: string; quantity: number; price?: string }[]
+  priceMode: PriceMode // what every price in this receipt means
+  notes: string
+  transactionDate: string
+}): Promise<ReceiveResult> {
+  const profile = await requireAuth()
+  const supabase = await createClient()
+
+  // Re-check the date on the server (see receiveInventory above).
+  const { date: transactionDate, error: dateError } = validateTransactionDate(data.transactionDate)
+  if (dateError !== null) return { error: dateError }
+
+  // Check every price before saving anything
+  const lines: { itemId: string; quantity: number; unitCost: number | null }[] = []
+  for (const e of data.entries.filter((e) => e.quantity > 0)) {
+    let unitCost: number | null = null // price is optional
+    if (e.price !== undefined && e.price !== '') {
+      if (profile.role !== 'admin') {
+        return { error: 'Only admins can enter prices.', errorCode: 'price_not_allowed' }
+      }
+      const { cost, error: costError } = parseCostInput(e.price)
+      if (costError !== null || !isPriceMode(data.priceMode)) {
+        return { error: 'A price is not valid.', errorCode: 'price_invalid' }
+      }
+      unitCost = priceOfOne(data.priceMode, cost, e.quantity)
+    }
+    lines.push({ itemId: e.itemId, quantity: e.quantity, unitCost })
+  }
+
+  if (lines.length === 0) {
+    return { error: 'No items have a quantity entered.' }
+  }
+
+  return saveReceipts(supabase, {
+    lines,
+    notes: data.notes.trim() || null,
+    transactionDate,
+    createdBy: profile.id,
+  })
+}
+
+// The browser can send anything, so confirm it is one of the two choices
+function isPriceMode(value: unknown): value is PriceMode {
+  return value === 'unit' || value === 'total'
+}
+
+
+// =============================================================================
+// RECEIVE A SET
+// =============================================================================
+// A set is a box bought at one price that holds several items. Active admins
+// only, because sets show costs.
+
+// Load the active sets for the form, with the current cost of every item
+export async function getReceivingSets(): Promise<
+  { sets: ReceivingSet[]; errorCode: null } | { sets: null; errorCode: ReceiveErrorCode }
+> {
+  const profile = await requireAuth()
+  if (profile.role !== 'admin' || !profile.is_active) {
+    return { sets: null, errorCode: 'price_not_allowed' }
+  }
+
+  try {
+    return { sets: await loadReceivingSets(), errorCode: null }
+  } catch (err) {
+    console.error('[Sets] Could not load the receiving sets:', err)
+    return { sets: null, errorCode: 'sets_not_loaded' }
+  }
+}
+
+// Record a number of sets arriving: one 'receive' transaction per item, each
+// with its price paid. Everything is loaded and calculated again here. The
+// costs from the browser are only used to check that the admin saw the same.
+export async function receiveSet(data: {
+  setId: string
+  numSets: number
+  priceMode: PriceMode // 'unit' = the price of one set
+  price: string
+  shownCosts: ItemUnitCost[]
+  note: string
+  transactionDate: string
+}): Promise<ReceiveResult> {
+  const profile = await requireAuth()
+  if (profile.role !== 'admin' || !profile.is_active) {
+    return { error: 'Only admins can receive a set.', errorCode: 'price_not_allowed' }
+  }
+
+  // Re-check the date on the server (see receiveInventory above).
+  const { date: transactionDate, error: dateError } = validateTransactionDate(data.transactionDate)
+  if (dateError !== null) return { error: dateError }
+
+  if (!Number.isSafeInteger(data.numSets) || data.numSets < 1) {
+    return { error: 'The number of sets is not valid.', errorCode: 'set_count_invalid' }
+  }
+  const { cost: price, error: priceError } = parseCostInput(data.price)
+  if (priceError !== null || !isPriceMode(data.priceMode)) {
+    return { error: 'The price is not valid.', errorCode: 'price_invalid' }
+  }
+  if (!data.setId) return { error: 'No set was picked.', errorCode: 'set_missing' }
+
+  let set: ReceivingSet | undefined
+  try {
+    set = (await loadReceivingSets(data.setId))[0]
+  } catch (err) {
+    console.error('[Sets] Could not load the receiving set:', err)
+    return { error: 'The set could not be loaded.', errorCode: 'sets_not_loaded' }
+  }
+  if (!set) return { error: 'That set can no longer be used.', errorCode: 'set_invalid' }
+
+  const { unitCosts, error: splitError } = splitSetPrice({
+    splitMethod: set.splitMethod,
+    setPrice: priceOfOne(data.priceMode, price, data.numSets),
+    items: set.items,
+  })
+  if (splitError !== null) {
+    return { error: 'The set price could not be split.', errorCode: splitError.code, sku: splitError.sku }
+  }
+
+  const lines = set.items.map((item, i) => ({
+    itemId: item.itemId,
+    quantity: item.quantityPerSet * data.numSets,
+    unitCost: unitCosts[i],
+  }))
+  if (!sameUnitCosts(data.shownCosts, lines)) {
+    return { error: 'The costs changed. Nothing was recorded.', errorCode: 'set_costs_changed' }
+  }
+
+  const notes = [
+    `Set received: ${data.numSets}× ${set.name}`,
+    data.note.trim() || null,
+  ]
+    .filter(Boolean)
+    .join(' | ')
+
+  const supabase = await createClient()
+  return saveReceipts(supabase, { lines, notes, transactionDate, createdBy: profile.id })
 }
 
 
