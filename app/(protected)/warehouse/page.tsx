@@ -73,6 +73,7 @@ export default async function WarehousePage() {
         items={items as unknown as Parameters<typeof WarehouseUI>[0]['items']}
         kitTypes={kitTypes}
         bomItems={bomItems as unknown as Parameters<typeof WarehouseUI>[0]['bomItems']}
+        isAdmin={profile.role === 'admin'}
         inventory={inventory as unknown as Parameters<typeof WarehouseUI>[0]['inventory']}
       />
 

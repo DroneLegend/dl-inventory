@@ -13,6 +13,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { revalidatePath } from 'next/cache'
 import { requireAdmin } from '@/lib/auth'
 import { validateTransactionDate } from '@/lib/dates'
+import { removeCostText } from '@/lib/item-description'
 
 
 // =============================================================================
@@ -81,11 +82,15 @@ export async function addItem(data: {
   description: string
   unit_of_measure: string
   reorder_point: number
+  exclude_from_value: boolean
 }): Promise<{ error: string | null }> {
   await requireAdmin()
   const supabase = await createClient()
 
-  const { error } = await supabase.from('items').insert(data)
+  // Cost is kept in its own tables, never in the description
+  const { error } = await supabase
+    .from('items')
+    .insert({ ...data, description: removeCostText(data.description) })
 
   if (error) return { error: error.message }
   revalidatePath('/dashboard')
@@ -101,12 +106,17 @@ export async function updateItem(
     description: string
     unit_of_measure: string
     reorder_point: number
+    exclude_from_value: boolean
   }
 ): Promise<{ error: string | null }> {
   await requireAdmin()
   const supabase = await createClient()
 
-  const { error } = await supabase.from('items').update(data).eq('id', itemId)
+  // Cost is kept in its own tables, never in the description
+  const { error } = await supabase
+    .from('items')
+    .update({ ...data, description: removeCostText(data.description) })
+    .eq('id', itemId)
 
   if (error) return { error: error.message }
   revalidatePath('/dashboard')

@@ -8,6 +8,7 @@
 
 import { requireAdmin } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
+import { removeCostText } from '@/lib/item-description'
 import InventoryOverview from '@/components/dashboard/inventory-overview'
 
 export const metadata = {
@@ -24,10 +25,16 @@ export default async function InventoryPage() {
   // Fetch current inventory from the database view.
   // The current_inventory VIEW automatically calculates quantity_on_hand
   // by summing all transactions for each item.
-  const { data: inventory } = await supabase
+  const { data } = await supabase
     .from('current_inventory')
     .select('item_id, sku, name, description, unit_of_measure, reorder_point, is_active, quantity_on_hand, is_low_stock')
     .order('sku')
+
+  // Drop any old "Unit cost" text so it is never sent to the browser
+  const inventory = (data ?? []).map((row) => ({
+    ...row,
+    description: removeCostText(row.description),
+  }))
 
   return (
     <div className="space-y-6">
@@ -41,7 +48,7 @@ export default async function InventoryPage() {
       </div>
 
       {/* Inventory table — handles search, filtering, and row expansion */}
-      <InventoryOverview inventory={inventory ?? []} />
+      <InventoryOverview inventory={inventory} />
 
     </div>
   )

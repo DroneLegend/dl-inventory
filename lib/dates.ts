@@ -40,14 +40,12 @@ export function isFutureInEastern(date: string): boolean {
   return date > todayInEastern()
 }
 
-// Validate a date coming from a form. Returns the clean date, or an error
-// message explaining what's wrong.
+// Check that a value is a real calendar date. Past and future are both fine.
+// Used directly for a cost's effective date, which may be in the future.
 //
-// This runs on the SERVER as well as the browser. The browser's `max` attribute
-// on the date input is a convenience, not a guarantee — anyone can call the
-// server action directly with whatever date they like, so the same rules are
-// enforced again here where they can't be bypassed.
-export function validateTransactionDate(
+// This runs on the SERVER as well as the browser, because anyone can call a
+// server action directly with whatever date they like.
+export function validateCalendarDate(
   value: unknown
 ): { date: string; error: null } | { date: null; error: string } {
   // Must be a string in the right shape
@@ -68,12 +66,26 @@ export function validateTransactionDate(
     return { date: null, error: 'That date does not exist on the calendar.' }
   }
 
+  return { date: value, error: null }
+}
+
+// Validate a stock movement's date coming from a form. Returns the clean date,
+// or an error message explaining what's wrong.
+//
+// The browser's `max` attribute on the date input is a convenience, not a
+// guarantee, so the same rules are enforced again on the server.
+export function validateTransactionDate(
+  value: unknown
+): { date: string; error: null } | { date: null; error: string } {
+  const result = validateCalendarDate(value)
+  if (result.error !== null) return result
+
   // Past dates are fine (logging yesterday's paperwork). Future dates are not.
-  if (isFutureInEastern(value)) {
+  if (isFutureInEastern(result.date)) {
     return { date: null, error: 'The date cannot be in the future.' }
   }
 
-  return { date: value, error: null }
+  return result
 }
 
 // Format a 'YYYY-MM-DD' string for display, e.g. "Mar 26, 2026".

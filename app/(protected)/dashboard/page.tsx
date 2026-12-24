@@ -4,16 +4,19 @@
 // This is a SERVER component — it runs on the server, fetches all the data
 // from the database, and passes it down to the client-side tab components.
 //
-// The admin dashboard has five sections:
+// The admin dashboard has these sections:
 //   1. Kit Fulfillment Calculator (default view)
 //   2. BOM Manager
 //   3. Item Manager
-//   4. Inventory Overview
-//   5. Alert Settings
+//   4. Costs
+//   5. Inventory Overview
+//   6. Alert Settings
 // -----------------------------------------------------------------------------
 
 import { requireAdmin } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
+import { loadCurrentCosts } from '@/lib/cost-data'
+import { removeCostText } from '@/lib/item-description'
 import DashboardTabs from '@/components/dashboard/dashboard-tabs'
 
 export const metadata = {
@@ -62,7 +65,7 @@ export default async function DashboardPage() {
     // 4. All items (for Item Manager — includes inactive items)
     supabase
       .from('items')
-      .select('id, sku, name, description, unit_of_measure, reorder_point, is_active')
+      .select('id, sku, name, description, unit_of_measure, reorder_point, is_active, exclude_from_value')
       .order('sku'),
 
     // 5. Alert settings for all items
@@ -73,10 +76,21 @@ export default async function DashboardPage() {
 
   // Use empty arrays as fallback if any query fails (prevents crashes)
   const kitTypes     = kitTypesResult.data     ?? []
-  const bomItems     = bomItemsResult.data      ?? []
-  const inventory    = inventoryResult.data     ?? []
-  const allItems     = allItemsResult.data      ?? []
+  // Descriptions may still hold old "Unit cost" text. Take it out here so it is
+  // never sent to the browser.
+  const bomItems     = ((bomItemsResult.data ?? []) as unknown as Parameters<typeof DashboardTabs>[0]['bomItems'])
+    .map((bom) => ({
+      ...bom,
+      items: bom.items && { ...bom.items, description: removeCostText(bom.items.description) },
+    }))
+  const inventory    = (inventoryResult.data ?? [])
+    .map((row) => ({ ...row, description: removeCostText(row.description) }))
+  const allItems     = (allItemsResult.data ?? [])
+    .map((item) => ({ ...item, description: removeCostText(item.description) }))
   const alertSettings = alertSettingsResult.data ?? []
+
+  // Today's unit cost for every item, from the shared cost calculation
+  const currentCosts = await loadCurrentCosts(allItems.map((item) => item.id))
 
   // -------------------------------------------------------------------------
   // Render
@@ -98,10 +112,11 @@ export default async function DashboardPage() {
           of Supabase joined queries — the database schema guarantees correctness. */}
       <DashboardTabs
         kitTypes={kitTypes as unknown as Parameters<typeof DashboardTabs>[0]['kitTypes']}
-        bomItems={bomItems as unknown as Parameters<typeof DashboardTabs>[0]['bomItems']}
+        bomItems={bomItems}
         inventory={inventory as unknown as Parameters<typeof DashboardTabs>[0]['inventory']}
         allItems={allItems as unknown as Parameters<typeof DashboardTabs>[0]['allItems']}
         alertSettings={alertSettings as unknown as Parameters<typeof DashboardTabs>[0]['alertSettings']}
+        currentCosts={currentCosts}
         userRole={profile.role}
       />
 

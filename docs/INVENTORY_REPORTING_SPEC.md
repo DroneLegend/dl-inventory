@@ -65,7 +65,8 @@ Calculation rules:
 - `item_cost_changes`: item, effective date, unit cost, note, created by, created at.
 - `receipt_costs`: transaction, unit cost. Kept separate so the warehouse role cannot read it through the transactions table.
 - `items.exclude_from_value`: true or false, default false.
-- Copy each existing "Unit cost: $Y" from `description` into `item_cost_changes`, effective January 1, 2026. Then remove the cost text from `description`, because the warehouse role can read that field. Leave the source and notes unchanged.
+- Copy each existing "Unit cost: $Y" from `description` into `item_cost_changes`, effective January 1, 2026. This migration (`007_item_costs.sql`) does not modify `description`, because the live app still reads cost from that text.
+- Remove the cost text from `description` in a separate migration, after the new app code is deployed. It must be removed because the warehouse role can read that field. Leave the source and notes unchanged.
 - Row level security: only admins can read or write the two cost tables.
 - Item Manager and Kit Calculator must read cost from the new tables.
 

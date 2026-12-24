@@ -9,18 +9,23 @@
 //   - Edit existing item details
 //   - Deactivate items (soft delete — keeps history intact)
 //   - Reactivate previously deactivated items
+//   - See and change each item's unit cost (see item-cost-panel.tsx)
 //
 // The "description" field in the database stores structured info as:
-//   "Source: Amazon | Unit cost: $25.00 | Some extra notes"
-// The form breaks this into separate Source, Unit Cost, and Notes fields
-// for easier editing, then reassembles the string before saving.
+//   "Source: Amazon | Some extra notes"
+// The form breaks this into separate Source and Notes fields for easier
+// editing, then reassembles the string before saving.
 // -----------------------------------------------------------------------------
 
-import { useState, useTransition } from 'react'
+import { Fragment, useState, useTransition } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Pencil, Plus, X, Check, ToggleLeft, ToggleRight } from 'lucide-react'
+import ItemCostPanel from '@/components/dashboard/item-cost-panel'
+import { formatUnitCost } from '@/lib/costs'
+import { buildDescription, parseDescription } from '@/lib/item-description'
+import type { CurrentCost } from '@/lib/cost-data'
 import { addItem, updateItem, deactivateItem, reactivateItem } from '@/app/(protected)/dashboard/actions'
 
 // ---- Type definitions --------------------------------------------------------
@@ -33,6 +38,7 @@ type Item = {
   unit_of_measure: string
   reorder_point: number
   is_active: boolean
+  exclude_from_value: boolean
 }
 
 // The fields shown in the add/edit form
@@ -40,66 +46,25 @@ type ItemFormData = {
   sku: string
   name: string
   source: string        // e.g. "Amazon"
-  unitCost: string      // e.g. "25.00" (no dollar sign in the input)
   notes: string         // anything else to store in description
   unit_of_measure: string
   reorder_point: string // stored as string so the number input works cleanly
+  exclude_from_value: boolean
 }
 
 const emptyForm: ItemFormData = {
   sku: '',
   name: '',
   source: '',
-  unitCost: '',
   notes: '',
   unit_of_measure: 'each',
   reorder_point: '0',
+  exclude_from_value: false,
 }
 
 type Props = {
   items: Item[]
-}
-
-// ---- Description parse/build helpers -----------------------------------------
-
-// Parse the description string into its three structured components.
-// Expected format: "Source: Amazon | Unit cost: $25.00 | Optional notes"
-function parseDescription(description: string | null): { source: string; unitCost: string; notes: string } {
-  if (!description) return { source: '', unitCost: '', notes: '' }
-
-  // Extract the Source value (everything between "Source:" and the next "|" or end)
-  const sourceMatch = description.match(/Source:\s*([^|]+)/)
-  const source = sourceMatch ? sourceMatch[1].trim() : ''
-
-  // Extract the Unit cost value (digits, commas, periods after "Unit cost: $")
-  const costMatch = description.match(/Unit cost:\s*\$?([\d,.]+)/)
-  const unitCost = costMatch ? costMatch[1].trim() : ''
-
-  // Notes = whatever remains after stripping the source and unit cost parts
-  let remaining = description
-  if (sourceMatch) remaining = remaining.replace(sourceMatch[0], '')
-  if (costMatch) remaining = remaining.replace(/Unit cost:\s*\$?[\d,.]+/, '')
-
-  // Clean up the remaining string: remove leading/trailing pipes, spaces
-  const notes = remaining
-    .split('|')
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .join(' | ')
-
-  return { source, unitCost, notes }
-}
-
-// Reassemble the description string from the three form fields.
-// Only includes non-empty parts, joined with " | ".
-function buildDescription(source: string, unitCost: string, notes: string): string {
-  const parts: string[] = []
-
-  if (source.trim()) parts.push(`Source: ${source.trim()}`)
-  if (unitCost.trim()) parts.push(`Unit cost: $${unitCost.trim()}`)
-  if (notes.trim()) parts.push(notes.trim())
-
-  return parts.join(' | ')
+  currentCosts: Record<string, CurrentCost> // today's unit cost, by item id
 }
 
 // ---- Item form (extracted to top level to prevent focus loss on re-render) ----
@@ -120,7 +85,7 @@ function ItemForm({
   form: ItemFormData
   error: string | null
   isPending: boolean
-  setField: (field: keyof ItemFormData, value: string) => void
+  setField: (field: keyof ItemFormData, value: string | boolean) => void
   handleAdd: () => void
   handleUpdate: () => void
   cancelForm: () => void
@@ -165,8 +130,8 @@ function ItemForm({
           />
         </div>
 
-        {/* Row 3: Source (half) | Unit Cost (half) */}
-        <div className="col-span-2 space-y-1.5">
+        {/* Row 3: Source (full width) */}
+        <div className="col-span-4 space-y-1.5">
           <Label htmlFor="item-source">Source</Label>
           <Input
             id="item-source"
@@ -174,21 +139,6 @@ function ItemForm({
             onChange={(e) => setField('source', e.target.value)}
             placeholder="e.g. Amazon"
           />
-        </div>
-
-        <div className="col-span-2 space-y-1.5">
-          {/* Unit cost — prefixed with a "$" sign outside the input */}
-          <Label htmlFor="item-cost">Unit Cost</Label>
-          <div className="flex items-center gap-1.5">
-            <span className="text-slate-500 font-medium">$</span>
-            <Input
-              id="item-cost"
-              value={form.unitCost}
-              onChange={(e) => setField('unitCost', e.target.value)}
-              placeholder="e.g. 25.00"
-              className="flex-1"
-            />
-          </div>
         </div>
 
         {/* Row 4: Reorder Point (quarter width) */}
@@ -206,6 +156,16 @@ function ItemForm({
           />
         </div>
 
+        {/* Leave this item out of inventory value (e.g. promotional items) */}
+        <label className="col-span-3 flex items-center gap-2 self-end pb-1.5 text-sm text-slate-700">
+          <input
+            type="checkbox"
+            checked={form.exclude_from_value}
+            onChange={(e) => setField('exclude_from_value', e.target.checked)}
+          />
+          Exclude from inventory value
+        </label>
+
         {/* Row 5: Notes / extra description (full width) */}
         <div className="col-span-4 space-y-1.5">
           <Label htmlFor="item-notes">
@@ -221,6 +181,12 @@ function ItemForm({
         </div>
 
       </div>
+
+      {isAdding && (
+        <p className="text-xs text-slate-500">
+          After adding the item, click its cost in the table to set a unit cost.
+        </p>
+      )}
 
       {/* Validation / server error */}
       {error && (
@@ -248,9 +214,12 @@ function ItemForm({
 
 // ---- Main component ----------------------------------------------------------
 
-export default function ItemManager({ items }: Props) {
+export default function ItemManager({ items, currentCosts }: Props) {
   // Which item is being edited (null = none)
   const [editingItemId, setEditingItemId] = useState<string | null>(null)
+
+  // Which item's cost panel is open (null = none)
+  const [costItemId, setCostItemId] = useState<string | null>(null)
 
   // Whether the "add new item" form is open
   const [isAdding, setIsAdding] = useState(false)
@@ -275,7 +244,7 @@ export default function ItemManager({ items }: Props) {
   // ---- Form helpers -----------------------------------------------------------
 
   // Update a single form field
-  function setField(field: keyof ItemFormData, value: string) {
+  function setField(field: keyof ItemFormData, value: string | boolean) {
     setForm((prev) => ({ ...prev, [field]: value }))
   }
 
@@ -290,19 +259,19 @@ export default function ItemManager({ items }: Props) {
   }
 
   // Open the edit form pre-filled with an existing item's data.
-  // Parses the description field into separate source/unitCost/notes fields.
+  // Parses the description field into separate source/notes fields.
   function startEdit(item: Item) {
-    const { source, unitCost, notes } = parseDescription(item.description)
+    const { source, notes } = parseDescription(item.description)
     setEditingItemId(item.id)
     setIsAdding(false)
     setForm({
       sku: item.sku,
       name: item.name,
       source,
-      unitCost,
       notes,
       unit_of_measure: item.unit_of_measure,
       reorder_point: String(item.reorder_point),
+      exclude_from_value: item.exclude_from_value,
     })
     setError(null)
   }
@@ -334,9 +303,10 @@ export default function ItemManager({ items }: Props) {
       const result = await addItem({
         sku: form.sku.trim(),
         name: form.name.trim(),
-        description: buildDescription(form.source, form.unitCost, form.notes),
+        description: buildDescription(form.source, form.notes),
         unit_of_measure: form.unit_of_measure.trim(),
         reorder_point: parseInt(form.reorder_point),
+        exclude_from_value: form.exclude_from_value,
       })
       if (result.error) {
         setError(result.error)
@@ -356,9 +326,10 @@ export default function ItemManager({ items }: Props) {
       const result = await updateItem(editingItemId, {
         sku: form.sku.trim(),
         name: form.name.trim(),
-        description: buildDescription(form.source, form.unitCost, form.notes),
+        description: buildDescription(form.source, form.notes),
         unit_of_measure: form.unit_of_measure.trim(),
         reorder_point: parseInt(form.reorder_point),
+        exclude_from_value: form.exclude_from_value,
       })
       if (result.error) {
         setError(result.error)
@@ -449,14 +420,15 @@ export default function ItemManager({ items }: Props) {
                 <th className="px-4 py-3 text-left font-semibold text-slate-500 text-xs uppercase tracking-wide">Name</th>
                 <th className="px-4 py-3 text-left font-semibold text-slate-500 text-xs uppercase tracking-wide">Unit</th>
                 <th className="px-4 py-3 text-right font-semibold text-slate-500 text-xs uppercase tracking-wide">Reorder Pt.</th>
+                <th className="px-4 py-3 text-right font-semibold text-slate-500 text-xs uppercase tracking-wide">Unit Cost</th>
                 <th className="px-4 py-3 text-center font-semibold text-slate-500 text-xs uppercase tracking-wide">Status</th>
                 <th className="px-4 py-3 text-right font-semibold text-slate-500 text-xs uppercase tracking-wide">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-50">
               {displayedItems.map((item) => (
+                <Fragment key={item.id}>
                 <tr
-                  key={item.id}
                   className={item.is_active ? 'hover:bg-slate-50 transition-colors' : 'bg-slate-50/50 opacity-60'}
                 >
                   {/* SKU */}
@@ -477,6 +449,24 @@ export default function ItemManager({ items }: Props) {
 
                   {/* Reorder point */}
                   <td className="px-4 py-3 text-right text-slate-600">{item.reorder_point}</td>
+
+                  {/* Current unit cost — click to change it or see its history */}
+                  <td className="px-4 py-3 text-right">
+                    <button
+                      onClick={() => setCostItemId((id) => (id === item.id ? null : item.id))}
+                      aria-expanded={costItemId === item.id}
+                      title="Change cost or see cost history"
+                      className="font-medium text-brand-navy underline decoration-dotted underline-offset-4"
+                    >
+                      {formatUnitCost(currentCosts[item.id]?.unitCost ?? null)}
+                    </button>
+                    {currentCosts[item.id]?.isNegative && (
+                      <div className="text-xs text-red-600">Negative stock</div>
+                    )}
+                    {item.exclude_from_value && (
+                      <div className="text-xs text-slate-500">Excluded from value</div>
+                    )}
+                  </td>
 
                   {/* Active/inactive badge */}
                   <td className="px-4 py-3 text-center">
@@ -525,6 +515,16 @@ export default function ItemManager({ items }: Props) {
                     </div>
                   </td>
                 </tr>
+
+                {/* Cost panel, directly under its item */}
+                {costItemId === item.id && (
+                  <tr>
+                    <td colSpan={7} className="p-0">
+                      <ItemCostPanel itemId={item.id} />
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               ))}
             </tbody>
           </table>

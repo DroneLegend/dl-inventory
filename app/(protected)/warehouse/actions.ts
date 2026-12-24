@@ -17,6 +17,7 @@ import { revalidatePath } from 'next/cache'
 import { requireAuth } from '@/lib/auth'
 import { getItemsToAlert, markAlertsSent, sendAlertEmail } from '@/lib/alerts'
 import { validateTransactionDate } from '@/lib/dates'
+import { parseCostInput } from '@/lib/costs'
 
 
 // =============================================================================
@@ -74,12 +75,22 @@ export async function receiveInventory(data: {
 // Records multiple physical items arriving at once — one transaction per item.
 // Used by the "Digital Worksheet" batch receive mode where staff enter
 // quantities for many items at once and hit one big save button.
+//
+// Admins can also enter the price paid per unit. Prices go in receipt_costs,
+// a separate table that warehouse users cannot read.
+
+// Lets the form show price problems in the user's language
+export type ReceiveErrorCode =
+  | 'price_not_allowed'  // someone other than an admin sent a price
+  | 'price_invalid'      // negative or not a number
+  | 'price_not_saved'    // prices failed, so the receipts were removed again
+  | 'price_not_undone'   // prices failed AND the receipts could not be removed
 
 export async function batchReceiveInventory(data: {
-  entries: { itemId: string; quantity: number }[]
+  entries: { itemId: string; quantity: number; unitCost?: string }[]
   notes: string
   transactionDate: string
-}): Promise<{ error: string | null }> {
+}): Promise<{ error: string | null; errorCode?: ReceiveErrorCode }> {
   const profile = await requireAuth()
   const supabase = await createClient()
 
@@ -87,10 +98,31 @@ export async function batchReceiveInventory(data: {
   const { date: transactionDate, error: dateError } = validateTransactionDate(data.transactionDate)
   if (dateError) return { error: dateError }
 
-  // Build one transaction per item that has a quantity > 0
-  const transactions = data.entries
+  // Give each receipt its id now, so its price can be matched to it below
+  const entries = data.entries
     .filter((e) => e.quantity > 0)
+    .map((e) => ({ ...e, transactionId: crypto.randomUUID() }))
+
+  // Check every price before saving anything
+  const receiptCosts: { transaction_id: string; unit_cost: number; created_by: string }[] = []
+  for (const e of entries) {
+    if (e.unitCost === undefined || e.unitCost === '') continue // price is optional
+    if (profile.role !== 'admin') {
+      return { error: 'Only admins can enter prices.', errorCode: 'price_not_allowed' }
+    }
+    const { cost, error: costError } = parseCostInput(e.unitCost)
+    if (costError) return { error: 'A price is not valid.', errorCode: 'price_invalid' }
+    receiptCosts.push({
+      transaction_id: e.transactionId,
+      unit_cost: cost,
+      created_by: profile.id,
+    })
+  }
+
+  // Build one transaction per item that has a quantity > 0
+  const transactions = entries
     .map((e) => ({
+      id: e.transactionId,
       item_id: e.itemId,
       transaction_type: 'receive' as const,
       quantity: e.quantity,
@@ -108,6 +140,30 @@ export async function batchReceiveInventory(data: {
     .insert(transactions)
 
   if (error) return { error: error.message }
+
+  if (receiptCosts.length > 0) {
+    const { error: priceError } = await supabase.from('receipt_costs').insert(receiptCosts)
+
+    if (priceError) {
+      // Don't leave receipts behind without their prices: remove the ones we
+      // just created. .select() returns the removed rows so we can confirm it.
+      const ids = transactions.map((t) => t.id)
+      const { data: removed, error: removeError } = await supabase
+        .from('inventory_transactions')
+        .delete()
+        .in('id', ids)
+        .select('id')
+
+      revalidatePath('/warehouse')
+      if (removeError || removed.length !== ids.length) {
+        return {
+          error: 'The prices could not be saved, and the receipts could not be removed.',
+          errorCode: 'price_not_undone',
+        }
+      }
+      return { error: 'The prices could not be saved. Nothing was recorded.', errorCode: 'price_not_saved' }
+    }
+  }
 
   revalidatePath('/warehouse')
   return { error: null }

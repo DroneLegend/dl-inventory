@@ -56,6 +56,7 @@ type Props = {
   kitTypes: KitType[]
   bomItems: BomItem[]
   inventory: InventoryItem[]
+  isAdmin: boolean // decided on the server; shows the price field when receiving
 }
 
 export type Language = 'en' | 'es'
@@ -79,7 +80,7 @@ const TABS: Tab[] = [
 
 // ---- Main component ----------------------------------------------------------
 
-export default function WarehouseUI({ items, kitTypes, bomItems, inventory }: Props) {
+export default function WarehouseUI({ items, kitTypes, bomItems, inventory, isAdmin }: Props) {
   const [activeTab, setActiveTab] = useState<TabId>('receive')
   const [lang, setLang] = useState<Language>('en')
 
@@ -152,7 +153,7 @@ export default function WarehouseUI({ items, kitTypes, bomItems, inventory }: Pr
 
       {/* ---- Tab content ----------------------------------------------------- */}
       {activeTab === 'receive' && (
-        <ReceiveForm items={items} lang={lang} />
+        <ReceiveForm items={items} lang={lang} isAdmin={isAdmin} />
       )}
 
       {activeTab === 'ship-kits' && (

@@ -15,6 +15,7 @@ import {
   Calculator,    // Kit Fulfillment Calculator
   ListTree,      // BOM Manager
   Package,       // Item Manager
+  DollarSign,    // Costs
   LayoutList,    // Inventory Overview
   Bell,          // Alert Settings
   Wrench,        // System Tools
@@ -22,9 +23,11 @@ import {
 import KitCalculator from '@/components/dashboard/kit-calculator'
 import BomManager from '@/components/dashboard/bom-manager'
 import ItemManager from '@/components/dashboard/item-manager'
+import CostsTable from '@/components/dashboard/costs-table'
 import InventoryOverview from '@/components/dashboard/inventory-overview'
 import AlertSettingsPanel from '@/components/dashboard/alert-settings-panel'
 import LevelZeroReset from '@/components/dashboard/level-zero-reset'
+import type { CurrentCost } from '@/lib/cost-data'
 
 // ---- Type definitions --------------------------------------------------------
 // These match the data shapes fetched in the server page and passed in as props.
@@ -70,6 +73,7 @@ type Item = {
   unit_of_measure: string
   reorder_point: number
   is_active: boolean
+  exclude_from_value: boolean
 }
 
 type AlertSetting = {
@@ -86,6 +90,7 @@ type Props = {
   inventory: InventoryItem[]
   allItems: Item[]
   alertSettings: AlertSetting[]
+  currentCosts: Record<string, CurrentCost>  // today's unit cost, by item id
   userRole: 'admin' | 'warehouse'  // used to gate admin-only features like System Tools
 }
 
@@ -118,6 +123,12 @@ const TABS: Tab[] = [
     description: 'Add, edit, or deactivate inventory items',
   },
   {
+    id: 'costs',
+    label: 'Costs',
+    icon: DollarSign,
+    description: 'Update the unit cost of many items at once',
+  },
+  {
     id: 'inventory',
     label: 'Inventory Overview',
     icon: LayoutList,
@@ -145,6 +156,7 @@ export default function DashboardTabs({
   inventory,
   allItems,
   alertSettings,
+  currentCosts,
   userRole,
 }: Props) {
   // Support deep-linking to a tab via ?tab=bom (or any tab id)
@@ -218,6 +230,7 @@ export default function DashboardTabs({
           kitTypes={kitTypes.filter((k) => k.is_active)}
           bomItems={bomItems}
           inventory={inventoryForCalc}
+          currentCosts={currentCosts}
         />
       )}
 
@@ -231,7 +244,14 @@ export default function DashboardTabs({
       )}
 
       {activeTabId === 'items' && (
-        <ItemManager items={allItems} />
+        <ItemManager items={allItems} currentCosts={currentCosts} />
+      )}
+
+      {activeTabId === 'costs' && (
+        <CostsTable
+          items={allItems.filter((i) => i.is_active)}
+          currentCosts={currentCosts}
+        />
       )}
 
       {activeTabId === 'inventory' && (

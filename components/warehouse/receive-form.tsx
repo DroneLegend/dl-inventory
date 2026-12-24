@@ -5,6 +5,7 @@
 // -----------------------------------------------------------------------------
 // Uses CSS Grid with exact fractional widths: 1fr 3fr 1fr 1.5fr 2fr
 // for SKU | Name | Unit | Qty | Notes — laser-aligned columns.
+// Admins get one more column: Price paid per unit (optional).
 //
 // - White inputs with thin 1px border, bold dark text when filled
 // - 60px rows with light-grey ledger lines between them
@@ -15,14 +16,17 @@
 import { useState, useTransition } from 'react'
 import { batchReceiveInventory } from '@/app/(protected)/warehouse/actions'
 import { todayInEastern, isFutureInEastern } from '@/lib/dates'
+import { parseCostInput } from '@/lib/costs'
 import { PackagePlus, Search, RotateCcw } from 'lucide-react'
 import type { Language } from './warehouse-ui'
 
 type Item = { id: string; sku: string; name: string; unit_of_measure: string }
-type Props = { items: Item[]; lang: Language }
+type Props = { items: Item[]; lang: Language; isAdmin: boolean }
 
 // The exact grid template used for both headers and rows
 const GRID = '1fr 3fr 1fr 1.5fr 2fr'
+// Admins see an extra price column between Qty and Notes
+const ADMIN_GRID = '1fr 2.5fr 1fr 1.3fr 1.5fr 1.7fr'
 
 const TEXT = {
   en: {
@@ -37,6 +41,14 @@ const TEXT = {
     dateLabel: 'What day did it arrive?',
     dateHint: 'Today is filled in for you. Change it if this came in on an earlier day.',
     futureError: 'The date cannot be in the future.',
+    priceLabel: 'Price paid per unit',
+    priceNoQty: (sku: string) => `${sku} has a price but no number. Type how many you got.`,
+    priceErrors: {
+      price_not_allowed: 'Only admins can enter prices.',
+      price_invalid: 'A price is not valid. Type a number like 12.50. It cannot be negative.',
+      price_not_saved: 'The prices could not be saved, so nothing was recorded. Please try again.',
+      price_not_undone: 'The prices could not be saved, but the items were recorded without them. Do not enter them again.',
+    },
     successMsg: (c: number, t: number) => `Saved! ${c} item${c > 1 ? 's' : ''}, ${t} total received.`,
   },
   es: {
@@ -51,6 +63,14 @@ const TEXT = {
     dateLabel: '¿Que dia llego?',
     dateHint: 'Hoy ya esta puesto. Cambielo si llego un dia antes.',
     futureError: 'La fecha no puede ser en el futuro.',
+    priceLabel: 'Precio pagado por unidad',
+    priceNoQty: (sku: string) => `${sku} tiene precio pero no cantidad. Escriba cuantos recibio.`,
+    priceErrors: {
+      price_not_allowed: 'Solo los administradores pueden poner precios.',
+      price_invalid: 'Un precio no es valido. Escriba un numero como 12.50. No puede ser negativo.',
+      price_not_saved: 'No se pudieron guardar los precios, asi que no se guardo nada. Intente otra vez.',
+      price_not_undone: 'No se pudieron guardar los precios, pero los objetos se guardaron sin ellos. No los escriba otra vez.',
+    },
     successMsg: (c: number, t: number) => `¡Guardado! ${c} objeto${c > 1 ? 's' : ''}, ${t} piezas.`,
   },
 }
@@ -63,9 +83,11 @@ const COLS = {
 // Text alignment per column: left for SKU/Name, center for the rest
 const COL_ALIGN: React.CSSProperties['textAlign'][] = ['left', 'left', 'center', 'center', 'center']
 
-export default function ReceiveForm({ items, lang }: Props) {
+export default function ReceiveForm({ items, lang, isAdmin }: Props) {
   const [quantities, setQuantities] = useState<Record<string, string>>({})
   const [itemNotes, setItemNotes] = useState<Record<string, string>>({})
+  // Price paid per unit, by item id (admins only, optional)
+  const [prices, setPrices] = useState<Record<string, string>>({})
   const [search, setSearch] = useState('')
   // The day the stock physically arrived. Defaults to today in Eastern time —
   // not the server's or the browser's time zone.
@@ -75,7 +97,10 @@ export default function ReceiveForm({ items, lang }: Props) {
   const [isPending, startTransition] = useTransition()
 
   const t = TEXT[lang]
-  const cols = COLS[lang]
+  // Admins get the price column, placed just before Notes
+  const cols = isAdmin
+    ? [...COLS[lang].slice(0, 4), t.priceLabel, ...COLS[lang].slice(4)]
+    : COLS[lang]
   const filledCount = Object.values(quantities).filter((v) => v && parseInt(v) > 0).length
 
   const filtered = search.trim()
@@ -88,19 +113,34 @@ export default function ReceiveForm({ items, lang }: Props) {
   function setQty(id: string, val: string) {
     setQuantities((p) => ({ ...p, [id]: val })); setError(null); setSuccess(null)
   }
+  function setPrice(id: string, val: string) {
+    setPrices((p) => ({ ...p, [id]: val })); setError(null); setSuccess(null)
+  }
   function setNote(id: string, val: string) {
     setItemNotes((p) => ({ ...p, [id]: val }))
   }
   function handleReset() {
-    setQuantities({}); setItemNotes({}); setError(null); setSuccess(null)
+    setQuantities({}); setItemNotes({}); setPrices({}); setError(null); setSuccess(null)
     setTxDate(todayInEastern())
   }
   function handleSubmit() {
     setError(null); setSuccess(null)
     const entries = Object.entries(quantities)
-      .map(([itemId, val]) => ({ itemId, quantity: parseInt(val) || 0 }))
+      .map(([itemId, val]) => ({
+        itemId,
+        quantity: parseInt(val) || 0,
+        // Left out completely when there is no price
+        ...(isAdmin && prices[itemId]?.trim() ? { unitCost: prices[itemId].trim() } : {}),
+      }))
       .filter((e) => e.quantity > 0)
     if (entries.length === 0) { setError(t.emptyError); return }
+    // Check prices here for fast feedback; the server checks again.
+    if (entries.some((e) => e.unitCost && parseCostInput(e.unitCost).error)) {
+      setError(t.priceErrors.price_invalid); return
+    }
+    const priceOnly = items.find((i) =>
+      prices[i.id]?.trim() && !entries.some((e) => e.itemId === i.id))
+    if (priceOnly) { setError(t.priceNoQty(priceOnly.sku)); return }
     // Block future dates here for fast feedback; the server checks again.
     if (isFutureInEastern(txDate)) { setError(t.futureError); return }
     const noteParts = entries.map((e) => {
@@ -113,17 +153,20 @@ export default function ReceiveForm({ items, lang }: Props) {
       const result = await batchReceiveInventory({
         entries, notes: noteParts.join(' | '), transactionDate: txDate,
       })
-      if (result.error) { setError(result.error); return }
+      if (result.error) {
+        setError(result.errorCode ? t.priceErrors[result.errorCode] : result.error)
+        return
+      }
       const total = entries.reduce((s, e) => s + e.quantity, 0)
       setSuccess(t.successMsg(entries.length, total))
-      setQuantities({}); setItemNotes({})
+      setQuantities({}); setItemNotes({}); setPrices({})
       setTxDate(todayInEastern())
     })
   }
 
   // Shared row grid style
   const rowGrid: React.CSSProperties = {
-    display: 'grid', gridTemplateColumns: GRID, alignItems: 'center',
+    display: 'grid', gridTemplateColumns: isAdmin ? ADMIN_GRID : GRID, alignItems: 'center',
     minHeight: 60, borderBottom: '1px solid #e5e7eb',
   }
 
@@ -200,7 +243,7 @@ export default function ReceiveForm({ items, lang }: Props) {
             <span key={i} style={{
               padding: '0 10px', color: '#fff', fontSize: 11, fontWeight: 800,
               textTransform: 'uppercase', letterSpacing: '0.06em',
-              textAlign: COL_ALIGN[i],
+              textAlign: COL_ALIGN[i] ?? 'center',
             }}>
               {label}
             </span>
@@ -252,6 +295,27 @@ export default function ReceiveForm({ items, lang }: Props) {
                     }}
                   />
                 </div>
+
+                {/* Price paid per unit — admins only, optional */}
+                {isAdmin && (
+                  <div style={{ padding: '0 6px' }}>
+                    <input
+                      type="text" inputMode="decimal"
+                      value={prices[item.id] ?? ''}
+                      onChange={(e) => setPrice(item.id, e.target.value)}
+                      placeholder="$"
+                      aria-label={`${t.priceLabel}: ${item.name}`}
+                      disabled={isPending}
+                      style={{
+                        width: '100%', height: 36, boxSizing: 'border-box',
+                        border: '1px solid #d1d5db', borderRadius: 8,
+                        background: '#fff', textAlign: 'center',
+                        fontSize: 14, fontWeight: 600, color: '#111827',
+                        fontFamily: 'inherit', outline: 'none',
+                      }}
+                    />
+                  </div>
+                )}
 
                 {/* Notes input — white bg, thin border */}
                 <div style={{ padding: '0 6px' }}>

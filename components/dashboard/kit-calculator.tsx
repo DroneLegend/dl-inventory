@@ -18,6 +18,9 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Download } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { costOfUnits, totalValue } from '@/lib/costs'
+import { parseDescription } from '@/lib/item-description'
+import type { CurrentCost } from '@/lib/cost-data'
 
 // ---- Type definitions --------------------------------------------------------
 
@@ -32,7 +35,7 @@ type BomRow = {
   onHand: number             // current stock level
   delta: number              // onHand - totalNeeded (positive = surplus, negative = shortage)
   source: string             // parsed from item description
-  unitCost: number | null    // parsed from item description (null if unknown)
+  unitCost: number | null    // current unit cost (null = "No cost")
   estimatedCostToFill: number | null  // cost to fill shortage (null if no shortage or no cost data)
 }
 
@@ -67,28 +70,10 @@ type Props = {
   kitTypes: KitType[]
   bomItems: BomItem[]
   inventory: InventoryItem[]
+  currentCosts: Record<string, CurrentCost>  // from the shared cost calculation
 }
 
 // ---- Helper functions --------------------------------------------------------
-
-// Parse the source and unit cost out of an item's description field.
-// Descriptions are formatted like: "Source: Amazon | Unit cost: $400.00"
-function parseDescription(description: string | null): {
-  source: string
-  unitCost: number | null
-} {
-  if (!description) return { source: 'N/A', unitCost: null }
-
-  // Match "Source: <anything>" (stops at "|" or end of string)
-  const sourceMatch = description.match(/Source:\s*([^|]+)/)
-  // Match "Unit cost: $<number>" (with optional commas)
-  const costMatch = description.match(/Unit cost:\s*\$?([\d,]+(?:\.\d+)?)/)
-
-  return {
-    source: sourceMatch ? sourceMatch[1].trim() : 'N/A',
-    unitCost: costMatch ? parseFloat(costMatch[1].replace(/,/g, '')) : null,
-  }
-}
 
 // Determine the color class for a delta cell based on stock status:
 //   Red    = shortage (not enough stock)
@@ -116,7 +101,7 @@ function formatCurrency(amount: number): string {
 
 // ---- Main component ----------------------------------------------------------
 
-export default function KitCalculator({ kitTypes, bomItems, inventory }: Props) {
+export default function KitCalculator({ kitTypes, bomItems, inventory, currentCosts }: Props) {
   // The kit type the user has selected in the dropdown
   const [selectedKitId, setSelectedKitId] = useState<string>(kitTypes[0]?.id ?? '')
 
@@ -138,11 +123,12 @@ export default function KitCalculator({ kitTypes, bomItems, inventory }: Props) 
       const totalNeeded = qtyPerKit * kitsNeeded
       const onHand = inventoryMap.get(bom.item_id) ?? 0
       const delta = onHand - totalNeeded
-      const { source, unitCost } = parseDescription(item.description)
+      const source = parseDescription(item.description).source || 'N/A'
+      const unitCost = currentCosts[bom.item_id]?.unitCost ?? null
 
       // Only calculate a cost if there's actually a shortage AND we know the unit cost
       const estimatedCostToFill =
-        delta < 0 && unitCost !== null ? Math.abs(delta) * unitCost : null
+        delta < 0 ? costOfUnits(Math.abs(delta), unitCost) : null
 
       return {
         bomItemId: bom.id,
@@ -161,16 +147,11 @@ export default function KitCalculator({ kitTypes, bomItems, inventory }: Props) 
     // Sort rows by SKU for consistent ordering
     .sort((a, b) => a.sku.localeCompare(b.sku))
 
-  // Total estimated cost to fill all shortages across all items
-  const totalEstimatedCost = rows.reduce(
-    (sum, row) => sum + (row.estimatedCostToFill ?? 0),
-    0
+  // Total estimated cost to fill all shortages across all items,
+  // and how many of them have no cost (so we can show a note)
+  const { total: totalEstimatedCost, noCostCount: itemsWithUnknownCost } = totalValue(
+    rows.filter((row) => row.delta < 0).map((row) => row.estimatedCostToFill)
   )
-
-  // Count how many items have unknown cost data (so we can show a note)
-  const itemsWithUnknownCost = rows.filter(
-    (row) => row.delta < 0 && row.unitCost === null
-  ).length
 
   // ---- CSV Export ------------------------------------------------------------
 
@@ -205,7 +186,7 @@ export default function KitCalculator({ kitTypes, bomItems, inventory }: Props) 
         row.estimatedCostToFill !== null
           ? row.estimatedCostToFill.toFixed(2)
           : row.delta < 0
-          ? 'Cost unknown'
+          ? 'No cost'
           : ''
 
       // Wrap values in quotes to handle commas in names
@@ -365,7 +346,7 @@ export default function KitCalculator({ kitTypes, bomItems, inventory }: Props) 
                         </span>
                       ) : row.delta < 0 ? (
                         // There's a shortage but we don't have cost data
-                        <span className="text-slate-400 text-xs italic">cost unknown</span>
+                        <span className="text-slate-400 text-xs italic">No cost</span>
                       ) : (
                         // No shortage
                         <span className="text-slate-300">—</span>
@@ -400,8 +381,8 @@ export default function KitCalculator({ kitTypes, bomItems, inventory }: Props) 
             <div className="px-4 py-2.5 border-t border-slate-100 bg-amber-50">
               <p className="text-xs text-amber-700">
                 Note: {itemsWithUnknownCost} item{itemsWithUnknownCost > 1 ? 's have' : ' has'} a
-                shortage but no unit cost in the description. Add &quot;Unit cost: $X.XX&quot; to
-                those item descriptions for a complete cost estimate.
+                shortage but no cost, and {itemsWithUnknownCost > 1 ? 'are' : 'is'} not in the total.
+                Add a cost in the Costs tab for a complete estimate.
               </p>
             </div>
           )}
