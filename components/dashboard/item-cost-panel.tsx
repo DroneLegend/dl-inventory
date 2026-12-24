@@ -15,7 +15,8 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { COST_INPUT_MESSAGES, formatUnitCost, parseCostInput } from '@/lib/costs'
-import { formatDateOnly, todayInEastern, WAREHOUSE_TIME_ZONE } from '@/lib/dates'
+import { formatDateOnly, formatTimestamp, todayInEastern } from '@/lib/dates'
+import { personName } from '@/lib/utils'
 import {
   correctCostEntry,
   getCostHistory,
@@ -32,18 +33,6 @@ type CostForm = { unitCost: string; effectiveDate: string; note: string }
 
 function emptyForm(): CostForm {
   return { unitCost: '', effectiveDate: todayInEastern(), note: '' }
-}
-
-// Date and time something was entered, in Eastern time
-function formatTimestamp(iso: string): string {
-  return new Date(iso).toLocaleString('en-US', {
-    timeZone: WAREHOUSE_TIME_ZONE,
-    month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit',
-  })
-}
-
-function personName(person: { full_name: string | null; email: string } | null): string {
-  return person?.full_name || person?.email || 'System'
 }
 
 // One-line summary of a cost entry, used in the list of corrections

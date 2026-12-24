@@ -101,3 +101,18 @@ export function formatDateOnly(date: string): string {
     year: 'numeric',
   })
 }
+
+// The next calendar day, e.g. '2026-12-31' → '2027-01-01'. Worked out in UTC so
+// no time zone can shift the day.
+export function dayAfter(date: string): string {
+  const [year, month, day] = date.split('-').map(Number)
+  return new Date(Date.UTC(year, month - 1, day + 1)).toISOString().slice(0, 10)
+}
+
+// Date and time something was entered, in Eastern time
+export function formatTimestamp(iso: string): string {
+  return new Date(iso).toLocaleString('en-US', {
+    timeZone: WAREHOUSE_TIME_ZONE,
+    month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit',
+  })
+}

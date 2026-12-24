@@ -16,6 +16,7 @@ import {
   Users,           // User management icon
   Bell,            // Alert settings icon
   Warehouse,       // Warehouse home icon
+  Settings,        // Settings icon
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { UserProfile } from '@/lib/auth'
@@ -36,6 +37,7 @@ const adminNav: NavItem[] = [
   { label: 'Kit Types',    href: '/kits',         icon: Boxes },
   { label: 'Users',        href: '/users',        icon: Users },
   { label: 'Alerts',       href: '/alerts',       icon: Bell },
+  { label: 'Settings',     href: '/settings',     icon: Settings },
 ]
 
 // Navigation items shown to WAREHOUSE users (limited access)

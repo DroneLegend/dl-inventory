@@ -16,6 +16,7 @@ import SuccessToast from './success-toast'
 import { shipIndividualItem, undoTransaction } from '@/app/(protected)/warehouse/actions'
 import { todayInEastern, isFutureInEastern } from '@/lib/dates'
 import { MOVEMENT_ERRORS, type Reason } from '@/lib/reasons'
+import { saveErrorText } from '@/lib/period-lock'
 import { Send } from 'lucide-react'
 import type { Language } from './warehouse-ui'
 
@@ -50,6 +51,7 @@ const TEXT = {
     dateLabel: 'What day did it leave?',
     dateHint: 'Today is filled in. Change it if this went out on an earlier day.',
     futureError: 'The date cannot be in the future.',
+    undoFailed: 'Undo failed:',
   },
   es: {
     title: 'Enviar un Objeto',
@@ -73,6 +75,7 @@ const TEXT = {
     dateLabel: '¿Que dia salio?',
     dateHint: 'Hoy ya esta puesto. Cambielo si salio un dia antes.',
     futureError: 'La fecha no puede ser en el futuro.',
+    undoFailed: 'No se pudo deshacer:',
   },
 }
 
@@ -125,7 +128,7 @@ export default function ShipItemsForm({ items, inventory, reasons, kitTypes, lan
         transactionDate: txDate,
       })
       if (result.error) {
-        setError(result.errorCode ? MOVEMENT_ERRORS[result.errorCode][lang] : result.error)
+        setError(result.errorCode ? MOVEMENT_ERRORS[result.errorCode][lang] : saveErrorText(result.error, lang))
         return
       }
 
@@ -150,7 +153,7 @@ export default function ShipItemsForm({ items, inventory, reasons, kitTypes, lan
     setToast(null)
     startTransition(async () => {
       const result = await undoTransaction(id)
-      if (result.error) setError(`Undo failed: ${result.error}`)
+      if (result.error) setError(`${t.undoFailed} ${saveErrorText(result.error, lang)}`)
     })
   }
 

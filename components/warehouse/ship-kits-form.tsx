@@ -15,6 +15,7 @@ import { useState, useEffect, useTransition } from 'react'
 import { shipKitPartial } from '@/app/(protected)/warehouse/actions'
 import { todayInEastern, isFutureInEastern } from '@/lib/dates'
 import { MOVEMENT_ERRORS } from '@/lib/reasons'
+import { saveErrorText } from '@/lib/period-lock'
 import { AlertTriangle, Send, CheckCircle } from 'lucide-react'
 import type { Language } from './warehouse-ui'
 
@@ -173,7 +174,7 @@ export default function ShipKitsForm({ kitTypes, bomItems, inventory, lang }: Pr
         numKits: numKitsParsed, items, notes, transactionDate: txDate,
       })
       if (result.error) {
-        setError(result.errorCode ? MOVEMENT_ERRORS[result.errorCode][lang] : result.error)
+        setError(result.errorCode ? MOVEMENT_ERRORS[result.errorCode][lang] : saveErrorText(result.error, lang))
         setShowConfirm(false)
         return
       }

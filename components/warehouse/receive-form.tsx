@@ -18,6 +18,7 @@ import { batchReceiveInventory } from '@/app/(protected)/warehouse/actions'
 import { todayInEastern, isFutureInEastern } from '@/lib/dates'
 import { formatUnitCost, parseCostInput } from '@/lib/costs'
 import { receiveErrorText, unitCostFromTotal, type PriceMode } from '@/lib/receiving-sets'
+import { saveErrorText } from '@/lib/period-lock'
 import ChoiceSwitch from './choice-switch'
 import { PackagePlus, Search, RotateCcw } from 'lucide-react'
 import type { Language } from './warehouse-ui'
@@ -172,7 +173,7 @@ export default function ReceiveForm({ items, lang, isAdmin }: Props) {
         entries, priceMode, notes: noteParts.join(' | '), transactionDate: txDate,
       })
       if (result.error) {
-        setError(result.errorCode ? receiveErrorText(result.errorCode, lang) : result.error)
+        setError(result.errorCode ? receiveErrorText(result.errorCode, lang) : saveErrorText(result.error, lang))
         return
       }
       const total = entries.reduce((s, e) => s + e.quantity, 0)

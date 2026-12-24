@@ -64,3 +64,15 @@ export async function requireAdmin(): Promise<UserProfile> {
 
   return profile
 }
+
+// Like requireAdmin, but also refuses an admin whose account was deactivated.
+// This matches is_active_admin() in the database.
+export async function requireActiveAdmin(): Promise<UserProfile> {
+  const profile = await requireAdmin()
+
+  if (!profile.is_active) {
+    redirect('/warehouse')
+  }
+
+  return profile
+}

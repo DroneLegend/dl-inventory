@@ -25,6 +25,7 @@ import {
   type ReceiveErrorCode,
   type ReceivingSet,
 } from '@/lib/receiving-sets'
+import { saveErrorText } from '@/lib/period-lock'
 import { PackagePlus } from 'lucide-react'
 import ChoiceSwitch from './choice-switch'
 import type { Language } from './warehouse-ui'
@@ -174,7 +175,7 @@ export default function ReceiveSetForm({ lang }: { lang: Language }) {
       if (result.error) {
         setError(result.errorCode
           ? receiveErrorText(result.errorCode, lang, result.sku)
-          : result.error)
+          : saveErrorText(result.error, lang))
       } else {
         setSuccess(t.successMsg(numSets, selectedSet.name))
         setSetId(''); setCount(''); setPrice(''); setNote('')
