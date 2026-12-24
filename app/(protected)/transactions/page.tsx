@@ -1,57 +1,138 @@
 // -----------------------------------------------------------------------------
 // Transactions Page
 // -----------------------------------------------------------------------------
-// Shows a log of the last 200 inventory transactions.
-// Admins can see every receive, consume, adjust, and return event.
-// Includes who made each transaction, what item was affected, and any notes.
+// Lets an admin search every inventory transaction: each receive, consume,
+// adjust, and return event, with who made it, what item it affected, and notes.
+//
+// The filters and page number live in the page address, so reload and the Back
+// button work. The database does the filtering, one page of rows at a time.
+// This page only reads data.
 // -----------------------------------------------------------------------------
 
 import { requireAdmin } from '@/lib/auth'
+import { fetchAllRows, PAGE_SIZE } from '@/lib/fetch-all'
 import { createClient } from '@/lib/supabase/server'
-import TransactionLog from '@/components/admin/transaction-log'
+import {
+  getPageRange,
+  noteSearchPattern,
+  parseTransactionSearch,
+  type RawSearchParams,
+  type TransactionFilters,
+} from '@/lib/transaction-search'
+import TransactionLog, {
+  type ItemOption,
+  type SearchResults,
+  type Transaction,
+} from '@/components/admin/transaction-log'
 
 export const metadata = {
   title: 'Transactions — DL Inventory',
 }
 
-// Type for one transaction row with joined data
-type Transaction = {
-  id: string
-  transaction_type: string
-  quantity: number
-  notes: string | null
-  transaction_date: string
-  created_at: string
-  items: { sku: string; name: string } | null
-  profiles: { full_name: string | null; email: string } | null
-  transaction_reasons: { name: string } | null
-  kit_types: { name: string } | null
+type Supabase = Awaited<ReturnType<typeof createClient>>
+
+// Every item for the Item list, including inactive ones, sorted by SKU.
+// Returns null if the list could not be loaded.
+async function loadItems(supabase: Supabase): Promise<ItemOption[] | null> {
+  try {
+    const items = await fetchAllRows<ItemOption>(
+      (afterId) => {
+        let query = supabase.from('items').select('id, sku, name').order('id').limit(PAGE_SIZE)
+        if (afterId) query = query.gt('id', afterId)
+        return query
+      },
+      (item) => item.id
+    )
+    return items.sort((a, b) => a.sku.localeCompare(b.sku))
+  } catch (error) {
+    console.error('Transaction Log: could not load items', error)
+    return null
+  }
 }
 
-export default async function TransactionsPage() {
+// Load one page of matching transactions and the exact total.
+// Returns null if the database request failed.
+async function searchTransactions(
+  supabase: Supabase,
+  filters: TransactionFilters,
+  requestedPage: number
+): Promise<SearchResults | null> {
+  // Start a query with every filter applied. All of them must match (AND).
+  // `countOnly` asks for just the exact number of matches, without any rows.
+  function matching(columns: string, countOnly: boolean) {
+    let query = supabase
+      .from('inventory_transactions')
+      .select(columns, countOnly ? { count: 'exact', head: true } : undefined)
+    if (filters.from) query = query.gte('transaction_date', filters.from)
+    if (filters.to) query = query.lte('transaction_date', filters.to)
+    if (filters.item) query = query.eq('item_id', filters.item)
+    if (filters.type) query = query.eq('transaction_type', filters.type)
+    // "Contains this text", ignoring upper and lower case
+    if (filters.note) query = query.regexIMatch('notes', noteSearchPattern(filters.note))
+    return query
+  }
+
+  // Count first. Supabase returns an error for a range past the last row, so the
+  // page number has to be corrected before any rows are requested.
+  const { count, error: countError } = await matching('id', true)
+  if (countError || count === null) {
+    console.error('Transaction Log: could not count transactions', countError)
+    return null
+  }
+
+  const { page, lastPage, start, end } = getPageRange(requestedPage, count)
+  if (count === 0) return { transactions: [], total: 0, page, lastPage, start }
+
+  // Fetch this page's rows, joined with item, user, reason and kit type
+  const { data, error } = await matching(
+    'id, transaction_type, quantity, notes, transaction_date, created_at, items(sku, name), profiles(full_name, email), transaction_reasons(name), kit_types(name)',
+    false
+  )
+    // Newest first by the date the movement actually happened, then by entry
+    // time. The id settles ties, so no row is repeated or missed between pages.
+    .order('transaction_date', { ascending: false })
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
+    .range(start, end)
+  if (error) {
+    console.error('Transaction Log: could not load transactions', error)
+    return null
+  }
+
+  // Supabase infers joined tables as arrays, but they're actually single objects
+  // (or null) when coming from a foreign key. Cast through unknown to fix this.
+  const transactions = (data ?? []) as unknown as Transaction[]
+  return { transactions, total: count, page, lastPage, start }
+}
+
+export default async function TransactionsPage({
+  searchParams,
+}: {
+  searchParams: RawSearchParams
+}) {
   // Only admins can view this page
   await requireAdmin()
+
+  // Clean up whatever is in the page address
+  const { filters, page, errors } = parseTransactionSearch(searchParams)
 
   // Create a Supabase client for server-side data fetching
   const supabase = await createClient()
 
-  // Fetch the last 200 transactions, joined with item and user info.
-  // - items(sku, name): which item was involved
-  // - profiles(full_name, email): who made the transaction
-  // - transaction_reasons(name), kit_types(name): why, and for which kit
-  // Ordered newest first so the most recent activity shows at the top.
-  const { data: rawTransactions } = await supabase
-    .from('inventory_transactions')
-    .select('id, transaction_type, quantity, notes, transaction_date, created_at, items(sku, name), profiles(full_name, email), transaction_reasons(name), kit_types(name)')
-    // Newest first by the date the movement actually happened, then by entry
-    // time so several movements sharing a date stay in the order they were logged.
-    .order('transaction_date', { ascending: false })
-    .order('created_at', { ascending: false })
-    .limit(200)
+  // Load the item list and the results together. Bad dates skip the search.
+  const [items, results] = await Promise.all([
+    loadItems(supabase),
+    errors.length === 0 ? searchTransactions(supabase, filters, page) : null,
+  ])
 
-  // Supabase infers joined tables as arrays, but they're actually single objects
-  // (or null) when coming from a foreign key. Cast through unknown to fix this.
-  const transactions = (rawTransactions ?? []) as unknown as Transaction[]
+  // Collect everything that went wrong, so it is never shown as "nothing found"
+  const messages = [...errors]
+  if (items === null) {
+    messages.push('The item list could not be loaded. Reload the page to try again.')
+  }
+  if (errors.length === 0 && results === null) {
+    messages.push('The transactions could not be loaded. Reload the page to try again.')
+  }
 
   return (
     <div className="space-y-6">
@@ -60,12 +141,12 @@ export default async function TransactionsPage() {
       <div>
         <h2 className="text-2xl font-bold text-slate-800">Transaction Log</h2>
         <p className="text-slate-500 mt-1">
-          Last 200 inventory transactions. Filter by type to focus on a specific activity.
+          Every inventory transaction, newest first. Search by date, item, type or note.
         </p>
       </div>
 
-      {/* Transaction table with client-side filtering */}
-      <TransactionLog transactions={transactions} />
+      {/* Search form, results table and page buttons */}
+      <TransactionLog filters={filters} items={items ?? []} messages={messages} results={results} />
 
     </div>
   )
