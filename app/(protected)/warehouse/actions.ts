@@ -16,6 +16,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { revalidatePath } from 'next/cache'
 import { requireAuth } from '@/lib/auth'
 import { getItemsToAlert, markAlertsSent, sendAlertEmail } from '@/lib/alerts'
+import { validateTransactionDate } from '@/lib/dates'
 
 
 // =============================================================================
@@ -30,9 +31,15 @@ export async function receiveInventory(data: {
   quantity: number
   reference: string
   notes: string
+  transactionDate: string
 }): Promise<{ transactionId: string | null; error: string | null }> {
   const profile = await requireAuth()
   const supabase = await createClient()
+
+  // Re-check the date on the server. The form blocks future dates too, but a
+  // browser check can be bypassed by calling this action directly.
+  const { date: transactionDate, error: dateError } = validateTransactionDate(data.transactionDate)
+  if (dateError) return { transactionId: null, error: dateError }
 
   const fullNotes = [
     data.reference.trim() ? `Ref: ${data.reference.trim()}` : null,
@@ -49,6 +56,7 @@ export async function receiveInventory(data: {
       quantity: data.quantity,
       notes: fullNotes,
       created_by: profile.id,
+      transaction_date: transactionDate,
     })
     .select('id')
     .single()
@@ -70,9 +78,14 @@ export async function receiveInventory(data: {
 export async function batchReceiveInventory(data: {
   entries: { itemId: string; quantity: number }[]
   notes: string
+  transactionDate: string
 }): Promise<{ error: string | null }> {
   const profile = await requireAuth()
   const supabase = await createClient()
+
+  // Re-check the date on the server (see receiveInventory above).
+  const { date: transactionDate, error: dateError } = validateTransactionDate(data.transactionDate)
+  if (dateError) return { error: dateError }
 
   // Build one transaction per item that has a quantity > 0
   const transactions = data.entries
@@ -83,6 +96,7 @@ export async function batchReceiveInventory(data: {
       quantity: e.quantity,
       notes: data.notes.trim() || null,
       created_by: profile.id,
+      transaction_date: transactionDate,
     }))
 
   if (transactions.length === 0) {
@@ -139,9 +153,14 @@ export async function shipKits(data: {
   kitName: string
   numKits: number
   notes: string
+  transactionDate: string
 }): Promise<{ error: string | null }> {
   const profile = await requireAuth()
   const supabase = await createClient()
+
+  // Re-check the date on the server (see receiveInventory above).
+  const { date: transactionDate, error: dateError } = validateTransactionDate(data.transactionDate)
+  if (dateError) return { error: dateError }
 
   // 1. Fetch BOM for this kit type
   const { data: bomItems, error: bomError } = await supabase
@@ -181,6 +200,7 @@ export async function shipKits(data: {
     quantity: -(bom.quantity_required * data.numKits),
     notes: fullNotes,
     created_by: profile.id,
+    transaction_date: transactionDate,
   }))
 
   const { error: insertError } = await supabase
@@ -212,9 +232,14 @@ export async function shipKitPartial(data: {
   numKits: number
   items: { itemId: string; quantity: number }[]
   notes: string
+  transactionDate: string
 }): Promise<{ error: string | null }> {
   const profile = await requireAuth()
   const supabase = await createClient()
+
+  // Re-check the date on the server (see receiveInventory above).
+  const { date: transactionDate, error: dateError } = validateTransactionDate(data.transactionDate)
+  if (dateError) return { error: dateError }
 
   // Filter to only items with quantity > 0
   const entries = data.items.filter((e) => e.quantity > 0)
@@ -247,6 +272,7 @@ export async function shipKitPartial(data: {
     quantity: -e.quantity,
     notes: fullNotes,
     created_by: profile.id,
+    transaction_date: transactionDate,
   }))
 
   const { error: insertError } = await supabase
@@ -276,9 +302,14 @@ export async function shipIndividualItem(data: {
   quantity: number
   reference: string
   notes: string
+  transactionDate: string
 }): Promise<{ transactionId: string | null; error: string | null }> {
   const profile = await requireAuth()
   const supabase = await createClient()
+
+  // Re-check the date on the server (see receiveInventory above).
+  const { date: transactionDate, error: dateError } = validateTransactionDate(data.transactionDate)
+  if (dateError) return { transactionId: null, error: dateError }
 
   // Snapshot current stock BEFORE the transaction
   const { data: preInventory } = await supabase
@@ -305,6 +336,7 @@ export async function shipIndividualItem(data: {
       quantity: -data.quantity,
       notes: fullNotes,
       created_by: profile.id,
+      transaction_date: transactionDate,
     })
     .select('id')
     .single()

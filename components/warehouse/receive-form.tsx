@@ -14,6 +14,7 @@
 
 import { useState, useTransition } from 'react'
 import { batchReceiveInventory } from '@/app/(protected)/warehouse/actions'
+import { todayInEastern, isFutureInEastern } from '@/lib/dates'
 import { PackagePlus, Search, RotateCcw } from 'lucide-react'
 import type { Language } from './warehouse-ui'
 
@@ -33,6 +34,9 @@ const TEXT = {
     submit: (n: number) => `Record All (${n})`,
     saving: 'Saving...',
     emptyError: 'Type a number next to at least one item.',
+    dateLabel: 'What day did it arrive?',
+    dateHint: 'Today is filled in for you. Change it if this came in on an earlier day.',
+    futureError: 'The date cannot be in the future.',
     successMsg: (c: number, t: number) => `Saved! ${c} item${c > 1 ? 's' : ''}, ${t} total received.`,
   },
   es: {
@@ -44,6 +48,9 @@ const TEXT = {
     submit: (n: number) => `Guardar Todo (${n})`,
     saving: 'Guardando...',
     emptyError: 'Escriba un numero junto a un objeto.',
+    dateLabel: '¿Que dia llego?',
+    dateHint: 'Hoy ya esta puesto. Cambielo si llego un dia antes.',
+    futureError: 'La fecha no puede ser en el futuro.',
     successMsg: (c: number, t: number) => `¡Guardado! ${c} objeto${c > 1 ? 's' : ''}, ${t} piezas.`,
   },
 }
@@ -60,6 +67,9 @@ export default function ReceiveForm({ items, lang }: Props) {
   const [quantities, setQuantities] = useState<Record<string, string>>({})
   const [itemNotes, setItemNotes] = useState<Record<string, string>>({})
   const [search, setSearch] = useState('')
+  // The day the stock physically arrived. Defaults to today in Eastern time —
+  // not the server's or the browser's time zone.
+  const [txDate, setTxDate] = useState(todayInEastern())
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
   const [isPending, startTransition] = useTransition()
@@ -83,6 +93,7 @@ export default function ReceiveForm({ items, lang }: Props) {
   }
   function handleReset() {
     setQuantities({}); setItemNotes({}); setError(null); setSuccess(null)
+    setTxDate(todayInEastern())
   }
   function handleSubmit() {
     setError(null); setSuccess(null)
@@ -90,6 +101,8 @@ export default function ReceiveForm({ items, lang }: Props) {
       .map(([itemId, val]) => ({ itemId, quantity: parseInt(val) || 0 }))
       .filter((e) => e.quantity > 0)
     if (entries.length === 0) { setError(t.emptyError); return }
+    // Block future dates here for fast feedback; the server checks again.
+    if (isFutureInEastern(txDate)) { setError(t.futureError); return }
     const noteParts = entries.map((e) => {
       const note = itemNotes[e.itemId]?.trim()
       if (!note) return null
@@ -97,11 +110,14 @@ export default function ReceiveForm({ items, lang }: Props) {
       return `${item?.sku ?? '?'}: ${note}`
     }).filter(Boolean)
     startTransition(async () => {
-      const result = await batchReceiveInventory({ entries, notes: noteParts.join(' | ') })
+      const result = await batchReceiveInventory({
+        entries, notes: noteParts.join(' | '), transactionDate: txDate,
+      })
       if (result.error) { setError(result.error); return }
       const total = entries.reduce((s, e) => s + e.quantity, 0)
       setSuccess(t.successMsg(entries.length, total))
       setQuantities({}); setItemNotes({})
+      setTxDate(todayInEastern())
     })
   }
 
@@ -138,6 +154,29 @@ export default function ReceiveForm({ items, lang }: Props) {
                      padding: 16, marginBottom: 12 }}>
         <h3 style={{ fontSize: 20, fontWeight: 900, color: '#0f172a', margin: '0 0 4px' }}>{t.title}</h3>
         <p style={{ fontSize: 14, color: '#475569', margin: '0 0 12px', lineHeight: 1.5 }}>{t.subtitle}</p>
+
+        {/* Date the stock arrived — defaults to today (Eastern), no future dates */}
+        <div style={{ marginBottom: 12 }}>
+          <label style={{ display: 'block', fontSize: 11, fontWeight: 800, color: '#475569',
+                           textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 4 }}>
+            {t.dateLabel}
+          </label>
+          <input
+            type="date"
+            value={txDate}
+            max={todayInEastern()}
+            onChange={(e) => { setTxDate(e.target.value); setError(null); setSuccess(null) }}
+            disabled={isPending}
+            style={{ width: '100%', height: 44, boxSizing: 'border-box', borderRadius: 12,
+                     border: '1px solid #d1d5db', background: '#fff', padding: '0 14px',
+                     fontSize: 15, fontWeight: 700, color: '#0f172a',
+                     fontFamily: 'inherit', outline: 'none' }}
+          />
+          <p style={{ fontSize: 12, color: '#6b7280', margin: '4px 0 0', lineHeight: 1.4 }}>
+            {t.dateHint}
+          </p>
+        </div>
+
         <div style={{ position: 'relative' }}>
           <Search style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)',
                            width: 18, height: 18, color: '#94a3b8', pointerEvents: 'none' }} />

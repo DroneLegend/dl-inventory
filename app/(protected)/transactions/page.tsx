@@ -20,6 +20,7 @@ type Transaction = {
   transaction_type: string
   quantity: number
   notes: string | null
+  transaction_date: string
   created_at: string
   items: { sku: string; name: string } | null
   profiles: { full_name: string | null; email: string } | null
@@ -38,7 +39,10 @@ export default async function TransactionsPage() {
   // Ordered newest first so the most recent activity shows at the top.
   const { data: rawTransactions } = await supabase
     .from('inventory_transactions')
-    .select('id, transaction_type, quantity, notes, created_at, items(sku, name), profiles(full_name, email)')
+    .select('id, transaction_type, quantity, notes, transaction_date, created_at, items(sku, name), profiles(full_name, email)')
+    // Newest first by the date the movement actually happened, then by entry
+    // time so several movements sharing a date stay in the order they were logged.
+    .order('transaction_date', { ascending: false })
     .order('created_at', { ascending: false })
     .limit(200)
 

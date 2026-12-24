@@ -10,6 +10,7 @@
 
 import { useState } from 'react'
 import { cn } from '@/lib/utils'
+import { formatDateOnly } from '@/lib/dates'
 
 // ---- Type definitions --------------------------------------------------------
 
@@ -19,6 +20,9 @@ type Transaction = {
   transaction_type: 'receive' | 'consume' | 'adjust' | 'return' | string
   quantity: number
   notes: string | null
+  // The day the movement actually happened (a plain DATE, no time).
+  // May be earlier than created_at when someone logs paperwork after the fact.
+  transaction_date: string
   created_at: string
   // Joined from items table
   items: { sku: string; name: string } | null
@@ -119,7 +123,8 @@ export default function TransactionLog({ transactions }: Props) {
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50">
-                  <th className="px-4 py-3 text-left font-semibold text-slate-500 text-xs uppercase tracking-wide whitespace-nowrap">Date / Time</th>
+                  <th className="px-4 py-3 text-left font-semibold text-slate-500 text-xs uppercase tracking-wide whitespace-nowrap">Transaction Date</th>
+                  <th className="px-4 py-3 text-left font-semibold text-slate-500 text-xs uppercase tracking-wide whitespace-nowrap">Logged At</th>
                   <th className="px-4 py-3 text-left font-semibold text-slate-500 text-xs uppercase tracking-wide">Item</th>
                   <th className="px-4 py-3 text-center font-semibold text-slate-500 text-xs uppercase tracking-wide">Type</th>
                   <th className="px-4 py-3 text-right font-semibold text-slate-500 text-xs uppercase tracking-wide">Qty</th>
@@ -137,8 +142,13 @@ export default function TransactionLog({ transactions }: Props) {
                   return (
                     <tr key={tx.id} className="hover:bg-slate-50 transition-colors">
 
-                      {/* Date and time */}
-                      <td className="px-4 py-3 text-slate-500 whitespace-nowrap text-xs">
+                      {/* The day the movement happened — the audit date */}
+                      <td className="px-4 py-3 text-slate-700 font-medium whitespace-nowrap text-xs">
+                        {tx.transaction_date ? formatDateOnly(tx.transaction_date) : '—'}
+                      </td>
+
+                      {/* When the row was actually entered into the system */}
+                      <td className="px-4 py-3 text-slate-400 whitespace-nowrap text-xs">
                         {formatDate(tx.created_at)}
                       </td>
 

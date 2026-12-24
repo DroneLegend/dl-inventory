@@ -13,6 +13,7 @@
 
 import { useState, useEffect, useTransition } from 'react'
 import { shipKitPartial } from '@/app/(protected)/warehouse/actions'
+import { todayInEastern, isFutureInEastern } from '@/lib/dates'
 import { AlertTriangle, Send, CheckCircle } from 'lucide-react'
 import type { Language } from './warehouse-ui'
 
@@ -50,6 +51,8 @@ const TEXT = {
     allGood: 'All items have enough stock.',
     yesShip: 'Yes, Ship It', cancel: 'Cancel',
     qtyError: 'Enter how many kits.', tapError: 'Check every item first!',
+    dateLabel: 'Ship date', dateHint: 'Today is filled in. Change it if this shipped earlier.',
+    futureError: 'The date cannot be in the future.',
     successMsg: (n: number, name: string, items: number) =>
       `Shipped ${n} × ${name}! ${items} items updated.`,
     partial: 'PARTIAL', have: 'have',
@@ -72,6 +75,8 @@ const TEXT = {
     allGood: 'Todos tienen suficiente.',
     yesShip: 'Si, Enviar', cancel: 'Cancelar',
     qtyError: 'Escriba cuantos kits.', tapError: '¡Revise cada objeto!',
+    dateLabel: 'Fecha de envio', dateHint: 'Hoy ya esta puesto. Cambielo si salio antes.',
+    futureError: 'La fecha no puede ser en el futuro.',
     successMsg: (n: number, name: string, items: number) =>
       `¡Enviado ${n} × ${name}! ${items} objetos.`,
     partial: 'PARCIAL', have: 'tiene',
@@ -82,6 +87,8 @@ export default function ShipKitsForm({ kitTypes, bomItems, inventory, lang }: Pr
   const [selectedKitId, setSelectedKitId] = useState(kitTypes[0]?.id ?? '')
   const [numKits, setNumKits] = useState('')
   const [notes, setNotes] = useState('')
+  // The day the kits actually shipped. Defaults to today in Eastern time.
+  const [txDate, setTxDate] = useState(todayInEastern())
   const [pulledItems, setPulledItems] = useState<Set<string>>(new Set())
   const [itemQtys, setItemQtys] = useState<Record<string, string>>({})
   const [showConfirm, setShowConfirm] = useState(false)
@@ -138,6 +145,8 @@ export default function ShipKitsForm({ kitTypes, bomItems, inventory, lang }: Pr
     setSuccessMessage(null); setError(null)
     if (numKitsParsed < 1) { setError(t.qtyError); return }
     if (!allPulled) { setError(t.tapError); return }
+    // Block future dates here for fast feedback; the server checks again.
+    if (isFutureInEastern(txDate)) { setError(t.futureError); return }
 
     const stockWarnings: StockWarning[] = currentBomItems
       .map((bom) => {
@@ -160,10 +169,11 @@ export default function ShipKitsForm({ kitTypes, bomItems, inventory, lang }: Pr
     startTransition(async () => {
       const result = await shipKitPartial({
         kitTypeId: selectedKitId, kitName: selectedKit?.name ?? 'Kit',
-        numKits: numKitsParsed, items, notes,
+        numKits: numKitsParsed, items, notes, transactionDate: txDate,
       })
       if (result.error) { setError(result.error); setShowConfirm(false); return }
       setShowConfirm(false); setWarnings(null); setNumKits(''); setNotes('')
+      setTxDate(todayInEastern())
       setPulledItems(new Set()); setItemQtys({})
       setSuccessMessage(t.successMsg(numKitsParsed, selectedKit?.name ?? 'Kit', totalItems))
     })
@@ -282,6 +292,28 @@ export default function ShipKitsForm({ kitTypes, bomItems, inventory, lang }: Pr
                 {kitTypes.length === 0 && <option>{t.noKits}</option>}
                 {kitTypes.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}
               </select>
+            </div>
+
+            {/* Ship date — defaults to today (Eastern), no future dates */}
+            <div style={{ marginBottom: 12 }}>
+              <label style={{ display: 'block', fontSize: 11, fontWeight: 800, color: '#475569',
+                               textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 4 }}>
+                {t.dateLabel}
+              </label>
+              <input
+                type="date"
+                value={txDate}
+                max={todayInEastern()}
+                onChange={(e) => { setTxDate(e.target.value); setError(null); setSuccessMessage(null) }}
+                disabled={isPending}
+                style={{ width: '100%', height: 44, boxSizing: 'border-box', borderRadius: 10,
+                         border: '1px solid #fca5a5', background: '#fff', padding: '0 12px',
+                         fontSize: 15, fontWeight: 700, color: '#000',
+                         fontFamily: 'inherit', outline: 'none' }}
+              />
+              <p style={{ fontSize: 12, color: '#6b7280', margin: '4px 0 0', lineHeight: 1.4 }}>
+                {t.dateHint}
+              </p>
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>

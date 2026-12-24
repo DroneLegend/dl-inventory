@@ -14,6 +14,7 @@ import { Input } from '@/components/ui/input'
 import ItemSearch, { type SearchableItem } from './item-search'
 import SuccessToast from './success-toast'
 import { shipIndividualItem, undoTransaction } from '@/app/(protected)/warehouse/actions'
+import { todayInEastern, isFutureInEastern } from '@/lib/dates'
 import { Send } from 'lucide-react'
 import type { Language } from './warehouse-ui'
 
@@ -39,6 +40,9 @@ const TEXT = {
     saving: 'Saving...',
     itemError: 'Pick an item first.',
     qtyError: 'Type how many are leaving.',
+    dateLabel: 'What day did it leave?',
+    dateHint: 'Today is filled in. Change it if this went out on an earlier day.',
+    futureError: 'The date cannot be in the future.',
   },
   es: {
     title: 'Enviar un Objeto',
@@ -55,6 +59,9 @@ const TEXT = {
     saving: 'Guardando...',
     itemError: 'Elija un objeto primero.',
     qtyError: 'Escriba cuantos salen.',
+    dateLabel: '¿Que dia salio?',
+    dateHint: 'Hoy ya esta puesto. Cambielo si salio un dia antes.',
+    futureError: 'La fecha no puede ser en el futuro.',
   },
 }
 
@@ -65,6 +72,8 @@ export default function ShipItemsForm({ items, inventory, lang }: Props) {
   const [quantity, setQuantity] = useState('')
   const [reference, setReference] = useState('')
   const [notes, setNotes] = useState('')
+  // The day the item actually left. Defaults to today in Eastern time.
+  const [txDate, setTxDate] = useState(todayInEastern())
   const [error, setError] = useState<string | null>(null)
   const [toast, setToast] = useState<{
     message: string; transactionId: string; secondsLeft: number
@@ -89,11 +98,14 @@ export default function ShipItemsForm({ items, inventory, lang }: Props) {
   function handleSubmit() {
     if (!selectedItem) { setError(t.itemError); return }
     if (isNaN(qty) || qty < 1) { setError(t.qtyError); return }
+    // Block future dates here for fast feedback; the server checks again.
+    if (isFutureInEastern(txDate)) { setError(t.futureError); return }
     setError(null)
 
     startTransition(async () => {
       const result = await shipIndividualItem({
         itemId: selectedItem.id, quantity: qty, reference, notes,
+        transactionDate: txDate,
       })
       if (result.error) { setError(result.error); return }
 
@@ -106,6 +118,7 @@ export default function ShipItemsForm({ items, inventory, lang }: Props) {
       setQuantity('')
       setReference('')
       setNotes('')
+      setTxDate(todayInEastern())
     })
   }
 
@@ -175,6 +188,22 @@ export default function ShipItemsForm({ items, inventory, lang }: Props) {
               ⚠ {t.negWarn(onHand!)}
             </div>
           )}
+        </div>
+
+        {/* Ship date — defaults to today (Eastern), no future dates */}
+        <div className="space-y-1.5">
+          <label className="text-xs font-bold text-slate-700 uppercase tracking-wide">
+            {t.dateLabel} *
+          </label>
+          <Input
+            type="date"
+            value={txDate}
+            max={todayInEastern()}
+            onChange={(e) => { setTxDate(e.target.value); setError(null) }}
+            disabled={isPending}
+            className="h-12 font-bold border-2 border-red-200 focus:border-red-500 rounded-xl"
+          />
+          <p className="text-xs text-slate-500 leading-snug">{t.dateHint}</p>
         </div>
 
         {/* Reference */}

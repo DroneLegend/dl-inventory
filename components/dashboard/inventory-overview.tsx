@@ -11,6 +11,7 @@
 import { useState, useTransition } from 'react'
 import { ChevronDown, ChevronRight, AlertTriangle, Pencil, X } from 'lucide-react'
 import { getItemTransactions, adjustStock } from '@/app/(protected)/dashboard/actions'
+import { todayInEastern, isFutureInEastern } from '@/lib/dates'
 import { cn } from '@/lib/utils'
 
 // ---- Type definitions --------------------------------------------------------
@@ -94,6 +95,9 @@ export default function InventoryOverview({ inventory }: Props) {
   const [adjustType, setAdjustType] = useState<'set' | 'delta'>('set')
   const [adjustValue, setAdjustValue] = useState('')
   const [adjustReason, setAdjustReason] = useState('')
+  // The day the adjustment applies to. Defaults to today in Eastern time —
+  // not the server's or the browser's time zone.
+  const [adjustDate, setAdjustDate] = useState(todayInEastern())
   const [adjustError, setAdjustError] = useState<string | null>(null)
   const [isAdjusting, startAdjustTransition] = useTransition()
 
@@ -104,6 +108,7 @@ export default function InventoryOverview({ inventory }: Props) {
     setAdjustType('set')
     setAdjustValue('')
     setAdjustReason('')
+    setAdjustDate(todayInEastern())
     setAdjustError(null)
   }
 
@@ -112,6 +117,7 @@ export default function InventoryOverview({ inventory }: Props) {
     setAdjustItem(null)
     setAdjustValue('')
     setAdjustReason('')
+    setAdjustDate(todayInEastern())
     setAdjustError(null)
   }
 
@@ -125,6 +131,12 @@ export default function InventoryOverview({ inventory }: Props) {
       setAdjustError('Please enter a valid number.')
       return
     }
+    // Block future dates here for fast feedback; the server checks again.
+    if (isFutureInEastern(adjustDate)) {
+      setAdjustError('The date cannot be in the future.')
+      return
+    }
+
     if (!adjustReason.trim()) {
       setAdjustError('A reason is required for audit purposes.')
       return
@@ -137,6 +149,7 @@ export default function InventoryOverview({ inventory }: Props) {
         value: numValue,
         currentQuantity: adjustItem.quantity_on_hand,
         reason: adjustReason.trim(),
+        transactionDate: adjustDate,
       })
 
       if (result.error) {
@@ -514,6 +527,25 @@ export default function InventoryOverview({ inventory }: Props) {
                     </span>
                   </p>
                 )}
+              </div>
+
+              {/* Date — defaults to today (Eastern), no future dates */}
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">
+                  Date <span className="text-red-400">*</span>
+                </label>
+                <input
+                  type="date"
+                  value={adjustDate}
+                  max={todayInEastern()}
+                  onChange={(e) => { setAdjustDate(e.target.value); setAdjustError(null) }}
+                  required
+                  className="w-full h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm
+                             focus:outline-none focus:ring-2 focus:ring-brand-orange/40"
+                />
+                <p className="text-xs text-slate-500 mt-1">
+                  Defaults to today. Set an earlier date to record a count taken on a previous day.
+                </p>
               </div>
 
               {/* Reason (required) */}

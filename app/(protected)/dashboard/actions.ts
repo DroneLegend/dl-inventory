@@ -12,6 +12,7 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { revalidatePath } from 'next/cache'
 import { requireAdmin } from '@/lib/auth'
+import { validateTransactionDate } from '@/lib/dates'
 
 
 // =============================================================================
@@ -213,9 +214,15 @@ export async function adjustStock(data: {
   value: number
   currentQuantity: number
   reason: string
+  transactionDate: string
 }): Promise<{ error: string | null }> {
   const profile = await requireAdmin()
   const supabase = await createClient()
+
+  // Re-check the date on the server. The modal blocks future dates too, but a
+  // browser check can be bypassed by calling this action directly.
+  const { date: transactionDate, error: dateError } = validateTransactionDate(data.transactionDate)
+  if (dateError) return { error: dateError }
 
   // Calculate the transaction quantity based on adjustment type
   let quantity: number
@@ -240,6 +247,7 @@ export async function adjustStock(data: {
       quantity,
       notes: data.reason.trim(),
       created_by: profile.id,
+      transaction_date: transactionDate,
     })
 
   if (error) return { error: error.message }
