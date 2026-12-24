@@ -14,6 +14,7 @@
 import { Fragment, useEffect, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import TransactionEditForm from '@/components/admin/transaction-edit-form'
+import TransactionDetails from '@/components/admin/transaction-details'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -464,6 +465,14 @@ function ResultsTable({
                                 onSaved(message)
                               }}
                               onCancel={() => setEditingId(null)}
+                            />
+                            {/* Price paid and history. Outside the form above, so
+                                its buttons and fields never save that form. */}
+                            <TransactionDetails
+                              transactionId={tx.id}
+                              isReceipt={tx.transaction_type === 'receive'}
+                              isSaving={isSaving}
+                              onSavingChange={onSavingChange}
                             />
                           </div>
                         </td>

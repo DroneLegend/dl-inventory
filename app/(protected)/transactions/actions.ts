@@ -4,8 +4,10 @@
 // Transaction Log Server Actions
 // -----------------------------------------------------------------------------
 // Saves a correction to one existing transaction, or to all lines of one kit
-// shipment. Active admins only: checked here, and again by the database. The database also refuses locked dates and
-// records every correction by itself (migration 010).
+// shipment. Also corrects the price paid on a receipt, and loads the history of
+// a transaction. Active admins only: checked here, and again by the database.
+// The database also refuses locked dates and records every correction by itself
+// (migrations 007 and 010).
 // -----------------------------------------------------------------------------
 
 import { revalidatePath } from 'next/cache'
@@ -24,6 +26,21 @@ import {
   type EditReason,
   type EditValues,
 } from '@/lib/transaction-edit'
+import {
+  buildTransactionHistory,
+  peopleInHistory,
+  type HistoryEntry,
+  type PriceLogRow,
+  type PriceRow,
+  type TransactionLogRow,
+} from '@/lib/transaction-history'
+import {
+  checkPriceEdit,
+  checkPriceRemoval,
+  isPriceMode,
+  isSeenPrice,
+} from '@/lib/transaction-price'
+import type { PriceMode } from '@/lib/receiving-sets'
 
 // `original` is what the admin saw when the form was opened, and `draft` is
 // what they entered. Nothing else from the browser is used.
@@ -276,5 +293,198 @@ export async function saveShipmentEdit(
   for (const path of ['/transactions', '/dashboard', '/warehouse']) {
     revalidatePath(path)
   }
+  return { error: null }
+}
+
+
+// =============================================================================
+// PRICE PAID AND HISTORY
+// =============================================================================
+
+export type TransactionDetails = {
+  quantity: number
+  price: number | null // price per unit; null = no price, or not a receipt
+  history: HistoryEntry[] // newest first
+}
+
+// For the edit form: the current price (receipts only) and the history. Only reads.
+export async function getTransactionDetails(
+  transactionId: string
+): Promise<{ details: TransactionDetails; error: null } | { details: null; error: string }> {
+  await requireActiveAdmin()
+  if (typeof transactionId !== 'string') return { details: null, error: EDIT_ERRORS.notReadable }
+  const supabase = await createClient()
+
+  // Prices are asked for on every kind of transaction, but only receipts have them
+  const [transactionResult, logResult, priceResult, priceLogResult, reasonsResult, kitTypesResult] =
+    await Promise.all([
+      supabase
+        .from('inventory_transactions')
+        .select('transaction_type, quantity, created_by, created_at')
+        .eq('id', transactionId)
+        .maybeSingle(),
+      supabase
+        .from('transaction_change_log')
+        .select('id, action, old_values, new_values, changed_by, changed_at')
+        .eq('transaction_id', transactionId),
+      supabase
+        .from('receipt_costs')
+        .select('unit_cost, created_by, created_at')
+        .eq('transaction_id', transactionId)
+        .maybeSingle(),
+      supabase
+        .from('cost_change_log')
+        .select('id, action, old_values, new_values, changed_by, changed_at')
+        .eq('table_name', 'receipt_costs')
+        .eq('record_id', transactionId),
+      // All names, also of retired ones
+      supabase.from('transaction_reasons').select('id, name'),
+      supabase.from('kit_types').select('id, name'),
+    ])
+  const loadError = transactionResult.error ?? logResult.error ?? priceResult.error
+    ?? priceLogResult.error ?? reasonsResult.error ?? kitTypesResult.error
+  if (loadError) return { details: null, error: loadError.message }
+  if (!transactionResult.data) return { details: null, error: EDIT_ERRORS.outOfDate }
+
+  const recorded = {
+    transaction: transactionResult.data,
+    transactionLog: (logResult.data ?? []) as TransactionLogRow[],
+    price: priceResult.data as PriceRow | null,
+    priceLog: (priceLogResult.data ?? []) as PriceLogRow[],
+  }
+
+  // The names of everyone who entered or changed something
+  const peopleResult = await supabase
+    .from('profiles')
+    .select('id, full_name, email')
+    .in('id', peopleInHistory(recorded))
+  if (peopleResult.error) return { details: null, error: peopleResult.error.message }
+
+  return {
+    details: {
+      quantity: recorded.transaction.quantity,
+      price: recorded.price?.unit_cost ?? null,
+      history: buildTransactionHistory({
+        ...recorded,
+        reasons: reasonsResult.data ?? [],
+        kitTypes: kitTypesResult.data ?? [],
+        people: peopleResult.data,
+      }),
+    },
+    error: null,
+  }
+}
+
+// Load what the price rules need: the type, quantity and price as they are now
+async function loadReceipt(supabase: Supabase, transactionId: string): Promise<
+  | { receipt: { transactionType: string; quantity: number; current: number | null }; error: null }
+  | { receipt: null; error: string }
+> {
+  const [transaction, price] = await Promise.all([
+    supabase
+      .from('inventory_transactions')
+      .select('transaction_type, quantity')
+      .eq('id', transactionId)
+      .maybeSingle(),
+    supabase
+      .from('receipt_costs')
+      .select('unit_cost')
+      .eq('transaction_id', transactionId)
+      .maybeSingle(),
+  ])
+  const error = transaction.error ?? price.error
+  if (error) return { receipt: null, error: error.message }
+  if (!transaction.data) return { receipt: null, error: EDIT_ERRORS.outOfDate }
+  return {
+    receipt: {
+      transactionType: transaction.data.transaction_type,
+      quantity: transaction.data.quantity,
+      current: price.data?.unit_cost ?? null,
+    },
+    error: null,
+  }
+}
+
+// Refresh every page that shows transactions or costs
+function refreshAfterPriceChange() {
+  for (const path of ['/transactions', '/dashboard', '/warehouse']) {
+    revalidatePath(path)
+  }
+}
+
+// Enter or correct the price paid on a receipt. `seenPrice` is the price per
+// unit the admin saw (null = no price).
+export async function saveReceiptPrice(
+  transactionId: string,
+  seenPrice: number | null,
+  mode: PriceMode,
+  input: string
+): Promise<{ error: string | null }> {
+  const profile = await requireActiveAdmin()
+  if (
+    typeof transactionId !== 'string' || !isSeenPrice(seenPrice) ||
+    !isPriceMode(mode) || typeof input !== 'string'
+  ) {
+    return { error: EDIT_ERRORS.notReadable }
+  }
+
+  const supabase = await createClient()
+  const { receipt, error: loadError } = await loadReceipt(supabase, transactionId)
+  if (loadError !== null) return { error: loadError }
+
+  // The division for "Total paid" uses the quantity from the database
+  const { unitCost, error: ruleError } = checkPriceEdit({ ...receipt, seen: seenPrice }, mode, input)
+  if (ruleError !== null) return { error: ruleError }
+
+  if (seenPrice === null) {
+    // No price yet: add one
+    const { error } = await supabase
+      .from('receipt_costs')
+      .insert({ transaction_id: transactionId, unit_cost: unitCost, created_by: profile.id })
+    // 23505 = duplicate key: someone else added a price a moment ago
+    if (error) return { error: error.code === '23505' ? EDIT_ERRORS.outOfDate : error.message }
+  } else {
+    // Only corrects the price if it is still the one the admin saw
+    const { data: updated, error } = await supabase
+      .from('receipt_costs')
+      .update({ unit_cost: unitCost })
+      .eq('transaction_id', transactionId)
+      .eq('unit_cost', seenPrice)
+      .select('transaction_id')
+    if (error) return { error: error.message }
+    if (updated.length !== 1) return { error: EDIT_ERRORS.outOfDate }
+  }
+
+  refreshAfterPriceChange()
+  return { error: null }
+}
+
+// Remove the price paid from a receipt. The receipt itself stays.
+export async function removeReceiptPrice(
+  transactionId: string,
+  seenPrice: number | null
+): Promise<{ error: string | null }> {
+  await requireActiveAdmin()
+  if (typeof transactionId !== 'string' || !isSeenPrice(seenPrice)) {
+    return { error: EDIT_ERRORS.notReadable }
+  }
+
+  const supabase = await createClient()
+  const { receipt, error: loadError } = await loadReceipt(supabase, transactionId)
+  if (loadError !== null) return { error: loadError }
+  const ruleError = checkPriceRemoval({ ...receipt, seen: seenPrice })
+  if (ruleError !== null) return { error: ruleError }
+
+  // Only removes the price if it is still the one the admin saw
+  const { data: removed, error } = await supabase
+    .from('receipt_costs')
+    .delete()
+    .eq('transaction_id', transactionId)
+    .eq('unit_cost', seenPrice)
+    .select('transaction_id')
+  if (error) return { error: error.message }
+  if (removed.length !== 1) return { error: EDIT_ERRORS.outOfDate }
+
+  refreshAfterPriceChange()
   return { error: null }
 }
