@@ -6,7 +6,7 @@
 //
 // The filters and page number live in the page address, so reload and the Back
 // button work. The database does the filtering, one page of rows at a time.
-// This page only reads data.
+// This page only reads data. Corrections are saved by actions.ts.
 // -----------------------------------------------------------------------------
 
 import { requireAdmin } from '@/lib/auth'
@@ -20,6 +20,7 @@ import {
   type TransactionFilters,
 } from '@/lib/transaction-search'
 import TransactionLog, {
+  type EditOptions,
   type ItemOption,
   type SearchResults,
   type Transaction,
@@ -48,6 +49,29 @@ async function loadItems(supabase: Supabase): Promise<ItemOption[] | null> {
     console.error('Transaction Log: could not load items', error)
     return null
   }
+}
+
+// Every reason and kit type for the edit form, including retired ones, because
+// an old transaction may still use one. Returns null if they could not be loaded.
+async function loadEditOptions(supabase: Supabase): Promise<EditOptions | null> {
+  const [reasons, kitTypes] = await Promise.all([
+    supabase
+      .from('transaction_reasons')
+      .select('id, name, applies_to, needs_kit_type, is_active')
+      .order('sort_order')
+      .order('name'),
+    supabase
+      .from('kit_types')
+      .select('id, name, is_active')
+      .order('sort_order')
+      .order('name'),
+  ])
+  const error = reasons.error ?? kitTypes.error
+  if (error) {
+    console.error('Transaction Log: could not load reasons and kit types', error)
+    return null
+  }
+  return { reasons: reasons.data ?? [], kitTypes: kitTypes.data ?? [] }
 }
 
 // Load one page of matching transactions and the exact total.
@@ -85,7 +109,7 @@ async function searchTransactions(
 
   // Fetch this page's rows, joined with item, user, reason and kit type
   const { data, error } = await matching(
-    'id, transaction_type, quantity, notes, transaction_date, created_at, items(sku, name), profiles(full_name, email), transaction_reasons(name), kit_types(name)',
+    'id, transaction_type, quantity, notes, transaction_date, created_at, item_id, reason_id, kit_type_id, items(sku, name), profiles(full_name, email), transaction_reasons(name), kit_types(name)',
     false
   )
     // Newest first by the date the movement actually happened, then by entry
@@ -119,9 +143,10 @@ export default async function TransactionsPage({
   // Create a Supabase client for server-side data fetching
   const supabase = await createClient()
 
-  // Load the item list and the results together. Bad dates skip the search.
-  const [items, results] = await Promise.all([
+  // Load the lists and the results together. Bad dates skip the search.
+  const [items, editOptions, results] = await Promise.all([
     loadItems(supabase),
+    loadEditOptions(supabase),
     errors.length === 0 ? searchTransactions(supabase, filters, page) : null,
   ])
 
@@ -129,6 +154,9 @@ export default async function TransactionsPage({
   const messages = [...errors]
   if (items === null) {
     messages.push('The item list could not be loaded. Reload the page to try again.')
+  }
+  if (editOptions === null) {
+    messages.push('Transactions cannot be edited, because the reasons and kit types could not be loaded. Reload the page to try again.')
   }
   if (errors.length === 0 && results === null) {
     messages.push('The transactions could not be loaded. Reload the page to try again.')
@@ -146,7 +174,13 @@ export default async function TransactionsPage({
       </div>
 
       {/* Search form, results table and page buttons */}
-      <TransactionLog filters={filters} items={items ?? []} messages={messages} results={results} />
+      <TransactionLog
+        filters={filters}
+        items={items ?? []}
+        editOptions={editOptions}
+        messages={messages}
+        results={results}
+      />
 
     </div>
   )

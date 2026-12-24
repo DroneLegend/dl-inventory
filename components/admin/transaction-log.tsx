@@ -8,11 +8,12 @@
 // returned — along with who did it and any notes they left.
 //
 // Nothing is filtered here. Searching changes the page address, and the server
-// then loads the matching rows.
+// then loads the matching rows. The Edit button on a row opens a form below it.
 // -----------------------------------------------------------------------------
 
-import { useState, useTransition } from 'react'
+import { Fragment, useEffect, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
+import TransactionEditForm from '@/components/admin/transaction-edit-form'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -25,6 +26,7 @@ import {
   TRANSACTION_TYPES,
   type TransactionFilters,
 } from '@/lib/transaction-search'
+import type { EditKitType, EditReason } from '@/lib/transaction-edit'
 
 // ---- Type definitions --------------------------------------------------------
 
@@ -38,6 +40,9 @@ export type Transaction = {
   // May be earlier than created_at when someone logs paperwork after the fact.
   transaction_date: string
   created_at: string
+  item_id: string
+  reason_id: string | null
+  kit_type_id: string | null
   // Joined from items table
   items: { sku: string; name: string } | null
   // Joined from profiles table
@@ -49,6 +54,9 @@ export type Transaction = {
 
 // One choice in the Item list
 export type ItemOption = { id: string; sku: string; name: string }
+
+// Every reason and kit type the edit form may need, including retired ones
+export type EditOptions = { reasons: EditReason[]; kitTypes: EditKitType[] }
 
 // One page of search results
 export type SearchResults = {
@@ -62,6 +70,8 @@ export type SearchResults = {
 type Props = {
   filters: TransactionFilters
   items: ItemOption[]
+  // null when they could not be loaded. Editing is then switched off.
+  editOptions: EditOptions | null
   // Problems to show, such as an invalid date or a failed database request
   messages: string[]
   // null when there was no search because of a problem
@@ -198,10 +208,25 @@ function SearchForm({ filters, items, isPending, onSearch }: {
 
 // ---- Main component ----------------------------------------------------------
 
-export default function TransactionLog({ filters, items, messages, results }: Props) {
+export default function TransactionLog({ filters, items, editOptions, messages, results }: Props) {
   const router = useRouter()
   // True while the server is loading the next set of rows
   const [isPending, startTransition] = useTransition()
+  // True while a correction is being saved. Searching and changing pages wait
+  // for it, because they would close the form before its result is known.
+  const [isSaving, setIsSaving] = useState(false)
+  const isBusy = isPending || isSaving
+
+  // Short confirmation after a correction. It goes away by itself.
+  const [showSaved, setShowSaved] = useState(false)
+  useEffect(() => {
+    if (!showSaved) return
+    const timer = setTimeout(() => setShowSaved(false), 5000)
+    return () => clearTimeout(timer)
+  }, [showSaved])
+
+  // The address of the results being shown
+  const currentHref = buildTransactionsHref(filters, results?.page)
 
   // Go to a page of results by changing the page address
   function goTo(newFilters: TransactionFilters, page = 1) {
@@ -219,10 +244,10 @@ export default function TransactionLog({ filters, items, messages, results }: Pr
       {/* The key rebuilds the form when the address changes, so after the Back
           button it always matches the results below it */}
       <SearchForm
-        key={buildTransactionsHref(filters, results?.page)}
+        key={`search-${currentHref}`}
         filters={filters}
         items={items}
-        isPending={isPending}
+        isPending={isBusy}
         onSearch={(newFilters) => goTo(newFilters)}
       />
 
@@ -237,12 +262,31 @@ export default function TransactionLog({ filters, items, messages, results }: Pr
 
       {/* No results section at all when the search did not run or failed */}
       {results && (
+        // The key closes an open edit form when the address changes
         <ResultsTable
+          key={`results-${currentHref}`}
           results={results}
+          editOptions={editOptions}
           isPending={isPending}
+          isSaving={isSaving}
+          onSavingChange={(saving) => {
+            setIsSaving(saving)
+            if (saving) setShowSaved(false) // clear the previous confirmation
+          }}
+          onSaved={() => setShowSaved(true)}
           onPage={(page) => goTo(filters, page)}
         />
       )}
+
+      {/* Stays in view wherever the page is scrolled, because the corrected
+          transaction may have moved or no longer match the search */}
+      <div role="status" className="fixed bottom-6 right-6 z-50">
+        {showSaved && (
+          <p className="rounded-lg bg-green-700 px-4 py-2.5 text-sm font-medium text-white shadow-lg">
+            Transaction saved.
+          </p>
+        )}
+      </div>
 
     </div>
   )
@@ -250,12 +294,21 @@ export default function TransactionLog({ filters, items, messages, results }: Pr
 
 // ---- Results: count, page buttons and table ----------------------------------
 
-function ResultsTable({ results, isPending, onPage }: {
+function ResultsTable({
+  results, editOptions, isPending, isSaving, onSavingChange, onSaved, onPage,
+}: {
   results: SearchResults
+  editOptions: EditOptions | null
   isPending: boolean
+  isSaving: boolean
+  onSavingChange: (isSaving: boolean) => void
+  onSaved: () => void
   onPage: (page: number) => void
 }) {
   const { transactions, total, page, lastPage, start } = results
+  const isBusy = isPending || isSaving
+  // The transaction being edited. One id, so only one form can be open.
+  const [editingId, setEditingId] = useState<string | null>(null)
 
   return (
     <div className={cn('space-y-4', isPending && 'opacity-60')}>
@@ -267,10 +320,10 @@ function ResultsTable({ results, isPending, onPage }: {
             {`Showing ${(start + 1).toLocaleString('en-US')} to ${(start + transactions.length).toLocaleString('en-US')} of ${total.toLocaleString('en-US')} transaction${total !== 1 ? 's' : ''}`}
           </span>
           <div className="ml-auto flex gap-2">
-            <Button variant="outline" disabled={isPending || page <= 1} onClick={() => onPage(page - 1)}>
+            <Button variant="outline" disabled={isBusy || page <= 1} onClick={() => onPage(page - 1)}>
               Previous
             </Button>
-            <Button variant="outline" disabled={isPending || page >= lastPage} onClick={() => onPage(page + 1)}>
+            <Button variant="outline" disabled={isBusy || page >= lastPage} onClick={() => onPage(page + 1)}>
               Next
             </Button>
           </div>
@@ -284,7 +337,8 @@ function ResultsTable({ results, isPending, onPage }: {
             <p className="text-slate-400 text-sm">No transactions found.</p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          // The container type lets the edit form measure the visible width (cqw)
+          <div className="overflow-x-auto [container-type:inline-size]">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50">
@@ -297,6 +351,7 @@ function ResultsTable({ results, isPending, onPage }: {
                   <th className="px-4 py-3 text-left font-semibold text-slate-500 text-xs uppercase tracking-wide">Kit Type</th>
                   <th className="px-4 py-3 text-left font-semibold text-slate-500 text-xs uppercase tracking-wide">Notes</th>
                   <th className="px-4 py-3 text-left font-semibold text-slate-500 text-xs uppercase tracking-wide">Logged By</th>
+                  <th className="sticky right-0 bg-slate-50 px-4 py-3"><span className="sr-only">Edit</span></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -313,7 +368,8 @@ function ResultsTable({ results, isPending, onPage }: {
                   const qtyLabel = tx.quantity > 0 ? `+${tx.quantity}` : String(tx.quantity)
 
                   return (
-                    <tr key={tx.id} className="hover:bg-slate-50 transition-colors">
+                    <Fragment key={tx.id}>
+                    <tr className="group hover:bg-slate-50 transition-colors">
 
                       {/* The day the movement happened — the audit date */}
                       <td className="px-4 py-3 text-slate-700 font-medium whitespace-nowrap text-xs">
@@ -366,7 +422,55 @@ function ResultsTable({ results, isPending, onPage }: {
                         {tx.profiles?.full_name ?? tx.profiles?.email ?? '—'}
                       </td>
 
+                      {/* Opens the edit form below this row. Always in view, even
+                          when the table is too wide for the screen. */}
+                      <td className="sticky right-0 bg-white group-hover:bg-slate-50 px-4 py-3 text-right transition-colors">
+                        <Button
+                          variant="outline" size="sm"
+                          disabled={isBusy || editOptions === null}
+                          aria-expanded={editingId === tx.id}
+                          onClick={() => setEditingId(tx.id)}
+                        >
+                          Edit
+                        </Button>
+                      </td>
+
                     </tr>
+
+                    {/* Edit form, in a full-width row of its own */}
+                    {editingId === tx.id && editOptions && (
+                      <tr className="bg-slate-50">
+                        <td colSpan={10} className="px-4 py-4">
+                          {/* Never wider than the visible part of the table, and
+                              stays in view when the table is scrolled sideways */}
+                          <div className="sticky left-4 w-[min(48rem,calc(100cqw-2rem))]">
+                            <TransactionEditForm
+                              transactionId={tx.id}
+                              transactionType={tx.transaction_type}
+                              itemLabel={tx.items ? `${tx.items.sku} - ${tx.items.name}` : '—'}
+                              typeLabel={badge.label}
+                              quantityLabel={qtyLabel}
+                              values={{
+                                date: tx.transaction_date,
+                                note: tx.notes,
+                                reasonId: tx.reason_id,
+                                kitTypeId: tx.kit_type_id,
+                              }}
+                              reasons={editOptions.reasons}
+                              kitTypes={editOptions.kitTypes}
+                              isSaving={isSaving}
+                              onSavingChange={onSavingChange}
+                              onSaved={() => {
+                                setEditingId(null)
+                                onSaved()
+                              }}
+                              onCancel={() => setEditingId(null)}
+                            />
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                    </Fragment>
                   )
                 })}
               </tbody>
