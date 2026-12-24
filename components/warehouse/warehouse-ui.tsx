@@ -14,6 +14,7 @@ import ReceiveForm from './receive-form'
 import ShipKitsForm from './ship-kits-form'
 import ShipItemsForm from './ship-items-form'
 import StockView from './stock-view'
+import type { Reason } from '@/lib/reasons'
 
 // ---- Type definitions --------------------------------------------------------
 
@@ -56,6 +57,7 @@ type Props = {
   kitTypes: KitType[]
   bomItems: BomItem[]
   inventory: InventoryItem[]
+  shipmentReasons: Reason[]
   isAdmin: boolean // decided on the server; shows the price field when receiving
 }
 
@@ -80,7 +82,7 @@ const TABS: Tab[] = [
 
 // ---- Main component ----------------------------------------------------------
 
-export default function WarehouseUI({ items, kitTypes, bomItems, inventory, isAdmin }: Props) {
+export default function WarehouseUI({ items, kitTypes, bomItems, inventory, shipmentReasons, isAdmin }: Props) {
   const [activeTab, setActiveTab] = useState<TabId>('receive')
   const [lang, setLang] = useState<Language>('en')
 
@@ -169,6 +171,8 @@ export default function WarehouseUI({ items, kitTypes, bomItems, inventory, isAd
         <ShipItemsForm
           items={items}
           inventory={inventoryForForms}
+          reasons={shipmentReasons}
+          kitTypes={kitTypes}
           lang={lang}
         />
       )}

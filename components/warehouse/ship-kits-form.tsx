@@ -14,6 +14,7 @@
 import { useState, useEffect, useTransition } from 'react'
 import { shipKitPartial } from '@/app/(protected)/warehouse/actions'
 import { todayInEastern, isFutureInEastern } from '@/lib/dates'
+import { MOVEMENT_ERRORS } from '@/lib/reasons'
 import { AlertTriangle, Send, CheckCircle } from 'lucide-react'
 import type { Language } from './warehouse-ui'
 
@@ -168,10 +169,14 @@ export default function ShipKitsForm({ kitTypes, bomItems, inventory, lang }: Pr
     }))
     startTransition(async () => {
       const result = await shipKitPartial({
-        kitTypeId: selectedKitId, kitName: selectedKit?.name ?? 'Kit',
+        kitTypeId: selectedKitId,
         numKits: numKitsParsed, items, notes, transactionDate: txDate,
       })
-      if (result.error) { setError(result.error); setShowConfirm(false); return }
+      if (result.error) {
+        setError(result.errorCode ? MOVEMENT_ERRORS[result.errorCode][lang] : result.error)
+        setShowConfirm(false)
+        return
+      }
       setShowConfirm(false); setWarnings(null); setNumKits(''); setNotes('')
       setTxDate(todayInEastern())
       setPulledItems(new Set()); setItemQtys({})

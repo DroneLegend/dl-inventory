@@ -24,6 +24,8 @@ type Transaction = {
   created_at: string
   items: { sku: string; name: string } | null
   profiles: { full_name: string | null; email: string } | null
+  transaction_reasons: { name: string } | null
+  kit_types: { name: string } | null
 }
 
 export default async function TransactionsPage() {
@@ -36,10 +38,11 @@ export default async function TransactionsPage() {
   // Fetch the last 200 transactions, joined with item and user info.
   // - items(sku, name): which item was involved
   // - profiles(full_name, email): who made the transaction
+  // - transaction_reasons(name), kit_types(name): why, and for which kit
   // Ordered newest first so the most recent activity shows at the top.
   const { data: rawTransactions } = await supabase
     .from('inventory_transactions')
-    .select('id, transaction_type, quantity, notes, transaction_date, created_at, items(sku, name), profiles(full_name, email)')
+    .select('id, transaction_type, quantity, notes, transaction_date, created_at, items(sku, name), profiles(full_name, email), transaction_reasons(name), kit_types(name)')
     // Newest first by the date the movement actually happened, then by entry
     // time so several movements sharing a date stay in the order they were logged.
     .order('transaction_date', { ascending: false })

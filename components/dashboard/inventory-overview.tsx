@@ -12,6 +12,7 @@ import { useState, useTransition } from 'react'
 import { ChevronDown, ChevronRight, AlertTriangle, Pencil, X } from 'lucide-react'
 import { getItemTransactions, adjustStock } from '@/app/(protected)/dashboard/actions'
 import { todayInEastern, isFutureInEastern } from '@/lib/dates'
+import { MOVEMENT_ERRORS, type Reason } from '@/lib/reasons'
 import { cn } from '@/lib/utils'
 
 // ---- Type definitions --------------------------------------------------------
@@ -41,6 +42,7 @@ type Transaction = {
 
 type Props = {
   inventory: InventoryItem[]
+  adjustmentReasons: Reason[] // active reasons for the adjust window
 }
 
 // ---- Helper functions --------------------------------------------------------
@@ -74,7 +76,7 @@ function getTransactionStyle(type: string): { label: string; className: string }
 
 // ---- Main component ----------------------------------------------------------
 
-export default function InventoryOverview({ inventory }: Props) {
+export default function InventoryOverview({ inventory, adjustmentReasons }: Props) {
   // ID of the currently expanded item row (null = none expanded)
   const [expandedItemId, setExpandedItemId] = useState<string | null>(null)
 
@@ -94,7 +96,8 @@ export default function InventoryOverview({ inventory }: Props) {
   const [adjustItem, setAdjustItem] = useState<InventoryItem | null>(null)
   const [adjustType, setAdjustType] = useState<'set' | 'delta'>('set')
   const [adjustValue, setAdjustValue] = useState('')
-  const [adjustReason, setAdjustReason] = useState('')
+  const [adjustReasonId, setAdjustReasonId] = useState('')
+  const [adjustNote, setAdjustNote] = useState('')
   // The day the adjustment applies to. Defaults to today in Eastern time —
   // not the server's or the browser's time zone.
   const [adjustDate, setAdjustDate] = useState(todayInEastern())
@@ -107,7 +110,8 @@ export default function InventoryOverview({ inventory }: Props) {
     setAdjustItem(item)
     setAdjustType('set')
     setAdjustValue('')
-    setAdjustReason('')
+    setAdjustReasonId('')
+    setAdjustNote('')
     setAdjustDate(todayInEastern())
     setAdjustError(null)
   }
@@ -116,7 +120,8 @@ export default function InventoryOverview({ inventory }: Props) {
   function closeAdjustModal() {
     setAdjustItem(null)
     setAdjustValue('')
-    setAdjustReason('')
+    setAdjustReasonId('')
+    setAdjustNote('')
     setAdjustDate(todayInEastern())
     setAdjustError(null)
   }
@@ -137,8 +142,8 @@ export default function InventoryOverview({ inventory }: Props) {
       return
     }
 
-    if (!adjustReason.trim()) {
-      setAdjustError('A reason is required for audit purposes.')
+    if (!adjustReasonId) {
+      setAdjustError(MOVEMENT_ERRORS.reason_missing.en)
       return
     }
 
@@ -148,7 +153,8 @@ export default function InventoryOverview({ inventory }: Props) {
         adjustmentType: adjustType,
         value: numValue,
         currentQuantity: adjustItem.quantity_on_hand,
-        reason: adjustReason.trim(),
+        reasonId: adjustReasonId,
+        note: adjustNote.trim(),
         transactionDate: adjustDate,
       })
 
@@ -551,12 +557,28 @@ export default function InventoryOverview({ inventory }: Props) {
               {/* Reason (required) */}
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">Reason <span className="text-red-400">*</span></label>
+                <select
+                  value={adjustReasonId}
+                  onChange={(e) => { setAdjustReasonId(e.target.value); setAdjustError(null) }}
+                  required
+                  className="w-full h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm
+                             focus:outline-none focus:ring-2 focus:ring-brand-orange/40"
+                >
+                  <option value="">Pick a reason…</option>
+                  {adjustmentReasons.map((reason) => (
+                    <option key={reason.id} value={reason.id}>{reason.name}</option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Note (optional) */}
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Note</label>
                 <input
                   type="text"
-                  value={adjustReason}
-                  onChange={(e) => { setAdjustReason(e.target.value); setAdjustError(null) }}
+                  value={adjustNote}
+                  onChange={(e) => { setAdjustNote(e.target.value); setAdjustError(null) }}
                   placeholder="e.g. Physical count reconciliation"
-                  required
                   className="w-full h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm
                              focus:outline-none focus:ring-2 focus:ring-brand-orange/40"
                 />

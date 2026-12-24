@@ -41,10 +41,19 @@ export async function POST(request: NextRequest) {
 
     const adminClient = createAdminClient()
 
-    // 1. Create the new kit type with the given name
+    // 1. Create the new kit type with the given name, under the same report
+    //    line as the original
+    const { data: sourceKit, error: sourceError } = await adminClient
+      .from('kit_types')
+      .select('report_line')
+      .eq('id', sourceKitId)
+      .single()
+
+    if (sourceError) throw sourceError
+
     const { data: newKit, error: kitError } = await adminClient
       .from('kit_types')
-      .insert([{ name: newName, is_active: true }])
+      .insert([{ name: newName, is_active: true, report_line: sourceKit.report_line }])
       .select()
       .single()
 

@@ -30,6 +30,14 @@ export default async function InventoryPage() {
     .select('item_id, sku, name, description, unit_of_measure, reorder_point, is_active, quantity_on_hand, is_low_stock')
     .order('sku')
 
+  // Active adjustment reasons, for the adjust window
+  const { data: adjustmentReasons } = await supabase
+    .from('transaction_reasons')
+    .select('id, name, name_es, needs_kit_type')
+    .eq('applies_to', 'adjustment')
+    .eq('is_active', true)
+    .order('sort_order')
+
   // Drop any old "Unit cost" text so it is never sent to the browser
   const inventory = (data ?? []).map((row) => ({
     ...row,
@@ -48,7 +56,7 @@ export default async function InventoryPage() {
       </div>
 
       {/* Inventory table — handles search, filtering, and row expansion */}
-      <InventoryOverview inventory={inventory} />
+      <InventoryOverview inventory={inventory} adjustmentReasons={adjustmentReasons ?? []} />
 
     </div>
   )

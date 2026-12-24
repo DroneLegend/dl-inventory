@@ -21,7 +21,7 @@ export default async function WarehousePage() {
   const supabase = await createClient()
 
   // Fetch everything needed for the warehouse interface, all at once
-  const [itemsResult, kitTypesResult, bomItemsResult, inventoryResult] = await Promise.all([
+  const [itemsResult, kitTypesResult, bomItemsResult, inventoryResult, reasonsResult] = await Promise.all([
 
     // All active items — used by the item search dropdowns
     supabase
@@ -46,12 +46,21 @@ export default async function WarehousePage() {
     supabase
       .from('current_inventory')
       .select('item_id, sku, name, unit_of_measure, reorder_point, quantity_on_hand, is_low_stock, is_active'),
+
+    // Active shipment reasons — for the Ship Items form
+    supabase
+      .from('transaction_reasons')
+      .select('id, name, name_es, needs_kit_type')
+      .eq('applies_to', 'shipment')
+      .eq('is_active', true)
+      .order('sort_order'),
   ])
 
   const items     = itemsResult.data     ?? []
   const kitTypes  = kitTypesResult.data  ?? []
   const bomItems  = bomItemsResult.data  ?? []
   const inventory = inventoryResult.data ?? []
+  const shipmentReasons = reasonsResult.data ?? []
 
   return (
     <div className="space-y-6">
@@ -73,6 +82,7 @@ export default async function WarehousePage() {
         items={items as unknown as Parameters<typeof WarehouseUI>[0]['items']}
         kitTypes={kitTypes}
         bomItems={bomItems as unknown as Parameters<typeof WarehouseUI>[0]['bomItems']}
+        shipmentReasons={shipmentReasons}
         isAdmin={profile.role === 'admin'}
         inventory={inventory as unknown as Parameters<typeof WarehouseUI>[0]['inventory']}
       />

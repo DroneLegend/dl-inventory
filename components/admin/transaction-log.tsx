@@ -11,6 +11,7 @@
 import { useState } from 'react'
 import { cn } from '@/lib/utils'
 import { formatDateOnly } from '@/lib/dates'
+import { reasonLabel } from '@/lib/reasons'
 
 // ---- Type definitions --------------------------------------------------------
 
@@ -28,6 +29,9 @@ type Transaction = {
   items: { sku: string; name: string } | null
   // Joined from profiles table
   profiles: { full_name: string | null; email: string } | null
+  // Why it moved, and the kit it was for (both may be empty)
+  transaction_reasons: { name: string } | null
+  kit_types: { name: string } | null
 }
 
 type Props = {
@@ -128,6 +132,8 @@ export default function TransactionLog({ transactions }: Props) {
                   <th className="px-4 py-3 text-left font-semibold text-slate-500 text-xs uppercase tracking-wide">Item</th>
                   <th className="px-4 py-3 text-center font-semibold text-slate-500 text-xs uppercase tracking-wide">Type</th>
                   <th className="px-4 py-3 text-right font-semibold text-slate-500 text-xs uppercase tracking-wide">Qty</th>
+                  <th className="px-4 py-3 text-left font-semibold text-slate-500 text-xs uppercase tracking-wide">Reason</th>
+                  <th className="px-4 py-3 text-left font-semibold text-slate-500 text-xs uppercase tracking-wide">Kit Type</th>
                   <th className="px-4 py-3 text-left font-semibold text-slate-500 text-xs uppercase tracking-wide">Notes</th>
                   <th className="px-4 py-3 text-left font-semibold text-slate-500 text-xs uppercase tracking-wide">Logged By</th>
                 </tr>
@@ -137,6 +143,12 @@ export default function TransactionLog({ transactions }: Props) {
                   const badge = getTypeBadge(tx.transaction_type)
                   // Positive quantities are green (adding stock), negative are red (removing stock)
                   const qtyColor = tx.quantity > 0 ? 'text-green-600' : 'text-red-500'
+                  const reason = reasonLabel({
+                    transaction_type: tx.transaction_type,
+                    notes: tx.notes,
+                    reasonName: tx.transaction_reasons?.name ?? null,
+                    kitTypeName: tx.kit_types?.name ?? null,
+                  })
                   const qtyLabel = tx.quantity > 0 ? `+${tx.quantity}` : String(tx.quantity)
 
                   return (
@@ -171,6 +183,16 @@ export default function TransactionLog({ transactions }: Props) {
                       {/* Quantity — green for positive, red for negative */}
                       <td className={cn('px-4 py-3 text-right font-semibold', qtyColor)}>
                         {qtyLabel}
+                      </td>
+
+                      {/* Reason — "Unclassified" when one is needed but missing */}
+                      <td className="px-4 py-3 text-slate-500 text-xs">
+                        {reason ?? <span className="text-slate-300">—</span>}
+                      </td>
+
+                      {/* Kit type */}
+                      <td className="px-4 py-3 text-slate-500 text-xs">
+                        {tx.kit_types?.name ?? <span className="text-slate-300">—</span>}
                       </td>
 
                       {/* Notes */}

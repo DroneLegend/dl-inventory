@@ -18,6 +18,7 @@ import { requireAuth } from '@/lib/auth'
 import { getItemsToAlert, markAlertsSent, sendAlertEmail } from '@/lib/alerts'
 import { validateTransactionDate } from '@/lib/dates'
 import { parseCostInput } from '@/lib/costs'
+import { checkReason, MOVEMENT_ERRORS, type MovementErrorCode } from '@/lib/reasons'
 
 
 // =============================================================================
@@ -198,6 +199,36 @@ export async function undoTransaction(transactionId: string): Promise<{ error: s
 
 
 // =============================================================================
+// KIT TYPE CHECK (internal helper)
+// =============================================================================
+// Loads a kit type and confirms it can be used. The name comes from the
+// database, so a note can never carry a name made up by the browser.
+
+type MovementError = { error: string; errorCode?: MovementErrorCode }
+
+// Build an error the forms can show in the user's language
+function movementError(code: MovementErrorCode): MovementError {
+  return { error: MOVEMENT_ERRORS[code].en, errorCode: code }
+}
+
+async function getActiveKitType(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  kitTypeId: string
+): Promise<{ kitType: { id: string; name: string }; problem: null } | { kitType: null; problem: MovementError }> {
+  const { data, error } = await supabase
+    .from('kit_types')
+    .select('id, name')
+    .eq('id', kitTypeId)
+    .eq('is_active', true)
+    .maybeSingle()
+
+  if (error) return { kitType: null, problem: { error: error.message } }
+  if (!data) return { kitType: null, problem: movementError('kit_type_invalid') }
+  return { kitType: data, problem: null }
+}
+
+
+// =============================================================================
 // SHIP KITS
 // =============================================================================
 // Records the shipment of a number of complete kits.
@@ -206,17 +237,20 @@ export async function undoTransaction(transactionId: string): Promise<{ error: s
 
 export async function shipKits(data: {
   kitTypeId: string
-  kitName: string
   numKits: number
   notes: string
   transactionDate: string
-}): Promise<{ error: string | null }> {
+}): Promise<{ error: string | null; errorCode?: MovementErrorCode }> {
   const profile = await requireAuth()
   const supabase = await createClient()
 
   // Re-check the date on the server (see receiveInventory above).
   const { date: transactionDate, error: dateError } = validateTransactionDate(data.transactionDate)
   if (dateError) return { error: dateError }
+
+  // The kit type must exist and be active
+  const { kitType, problem } = await getActiveKitType(supabase, data.kitTypeId)
+  if (problem) return problem
 
   // 1. Fetch BOM for this kit type
   const { data: bomItems, error: bomError } = await supabase
@@ -244,7 +278,7 @@ export async function shipKits(data: {
 
   // 3. Build and insert all transactions
   const fullNotes = [
-    `Kit shipment: ${data.numKits}× ${data.kitName}`,
+    `Kit shipment: ${data.numKits}× ${kitType.name}`,
     data.notes.trim() || null,
   ]
     .filter(Boolean)
@@ -255,6 +289,7 @@ export async function shipKits(data: {
     transaction_type: 'consume' as const,
     quantity: -(bom.quantity_required * data.numKits),
     notes: fullNotes,
+    kit_type_id: kitType.id,
     created_by: profile.id,
     transaction_date: transactionDate,
   }))
@@ -284,18 +319,21 @@ export async function shipKits(data: {
 
 export async function shipKitPartial(data: {
   kitTypeId: string
-  kitName: string
   numKits: number
   items: { itemId: string; quantity: number }[]
   notes: string
   transactionDate: string
-}): Promise<{ error: string | null }> {
+}): Promise<{ error: string | null; errorCode?: MovementErrorCode }> {
   const profile = await requireAuth()
   const supabase = await createClient()
 
   // Re-check the date on the server (see receiveInventory above).
   const { date: transactionDate, error: dateError } = validateTransactionDate(data.transactionDate)
   if (dateError) return { error: dateError }
+
+  // The kit type must exist and be active
+  const { kitType, problem } = await getActiveKitType(supabase, data.kitTypeId)
+  if (problem) return problem
 
   // Filter to only items with quantity > 0
   const entries = data.items.filter((e) => e.quantity > 0)
@@ -315,7 +353,7 @@ export async function shipKitPartial(data: {
   )
 
   const fullNotes = [
-    `Kit shipment: ${data.numKits}× ${data.kitName}`,
+    `Kit shipment: ${data.numKits}× ${kitType.name}`,
     data.notes.trim() || null,
   ]
     .filter(Boolean)
@@ -327,6 +365,7 @@ export async function shipKitPartial(data: {
     transaction_type: 'consume' as const,
     quantity: -e.quantity,
     notes: fullNotes,
+    kit_type_id: kitType.id,
     created_by: profile.id,
     transaction_date: transactionDate,
   }))
@@ -356,16 +395,38 @@ export async function shipKitPartial(data: {
 export async function shipIndividualItem(data: {
   itemId: string
   quantity: number
+  reasonId: string
+  kitTypeId: string // only used when the reason needs a kit type
   reference: string
   notes: string
   transactionDate: string
-}): Promise<{ transactionId: string | null; error: string | null }> {
+}): Promise<{ transactionId: string | null; error: string | null; errorCode?: MovementErrorCode }> {
   const profile = await requireAuth()
   const supabase = await createClient()
 
   // Re-check the date on the server (see receiveInventory above).
   const { date: transactionDate, error: dateError } = validateTransactionDate(data.transactionDate)
   if (dateError) return { transactionId: null, error: dateError }
+
+  // A reason is required, and must be an active shipment reason
+  if (!data.reasonId) return { transactionId: null, ...movementError('reason_missing') }
+  const { data: reason, error: reasonError } = await supabase
+    .from('transaction_reasons')
+    .select('applies_to, is_active, needs_kit_type')
+    .eq('id', data.reasonId)
+    .maybeSingle()
+  if (reasonError) return { transactionId: null, error: reasonError.message }
+  const reasonProblem = checkReason(reason, 'shipment')
+  if (reasonProblem) return { transactionId: null, ...movementError(reasonProblem) }
+
+  // Some reasons also need a kit type. For the others it is left empty.
+  let kitTypeId: string | null = null
+  if (reason?.needs_kit_type) {
+    if (!data.kitTypeId) return { transactionId: null, ...movementError('kit_type_missing') }
+    const { kitType, problem } = await getActiveKitType(supabase, data.kitTypeId)
+    if (problem) return { transactionId: null, ...problem }
+    kitTypeId = kitType.id
+  }
 
   // Snapshot current stock BEFORE the transaction
   const { data: preInventory } = await supabase
@@ -391,6 +452,8 @@ export async function shipIndividualItem(data: {
       transaction_type: 'consume',
       quantity: -data.quantity,
       notes: fullNotes,
+      reason_id: data.reasonId,
+      kit_type_id: kitTypeId,
       created_by: profile.id,
       transaction_date: transactionDate,
     })

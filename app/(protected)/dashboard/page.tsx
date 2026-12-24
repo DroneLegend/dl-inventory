@@ -25,7 +25,7 @@ export const metadata = {
 
 export default async function DashboardPage() {
   // Verify the user is an admin (redirects to /warehouse if not)
-  const profile = await requireAdmin()
+  await requireAdmin()
 
   // Create a Supabase client for server-side data fetching
   const supabase = await createClient()
@@ -40,6 +40,7 @@ export default async function DashboardPage() {
     inventoryResult,
     allItemsResult,
     alertSettingsResult,
+    adjustmentReasonsResult,
   ] = await Promise.all([
 
     // 1. All kit types (active and inactive — BOM Manager needs inactive ones too)
@@ -72,6 +73,14 @@ export default async function DashboardPage() {
     supabase
       .from('alert_settings')
       .select('id, item_id, alert_enabled, override_threshold'),
+
+    // 6. Active adjustment reasons — for the adjust window in Inventory Overview
+    supabase
+      .from('transaction_reasons')
+      .select('id, name, name_es, needs_kit_type')
+      .eq('applies_to', 'adjustment')
+      .eq('is_active', true)
+      .order('sort_order'),
   ])
 
   // Use empty arrays as fallback if any query fails (prevents crashes)
@@ -88,6 +97,7 @@ export default async function DashboardPage() {
   const allItems     = (allItemsResult.data ?? [])
     .map((item) => ({ ...item, description: removeCostText(item.description) }))
   const alertSettings = alertSettingsResult.data ?? []
+  const adjustmentReasons = adjustmentReasonsResult.data ?? []
 
   // Today's unit cost for every item, from the shared cost calculation
   const currentCosts = await loadCurrentCosts(allItems.map((item) => item.id))
@@ -117,7 +127,7 @@ export default async function DashboardPage() {
         allItems={allItems as unknown as Parameters<typeof DashboardTabs>[0]['allItems']}
         alertSettings={alertSettings as unknown as Parameters<typeof DashboardTabs>[0]['alertSettings']}
         currentCosts={currentCosts}
-        userRole={profile.role}
+        adjustmentReasons={adjustmentReasons}
       />
 
     </div>

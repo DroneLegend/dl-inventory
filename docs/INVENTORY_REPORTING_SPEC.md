@@ -89,11 +89,32 @@ The calculation belongs in one shared, tested module. No page may calculate cost
   - Adjustments: Count difference, Damaged or lost, Entry correction.
 - Old records without a reason appear as "Unclassified."
 
+### Receive a set
+- A set is a box bought at one price that holds several inventory items. Only admins can see or use sets, because they show costs.
+- An admin picks a saved set, then enters how many sets arrived, the price per set or the total paid, and the date.
+- The app shows the calculated cost of every item before saving.
+- Admins can add, edit, copy and retire sets.
+- Each set has one of two ways to split its price:
+  - Equal: set price ÷ number of different items ÷ quantity of that item per set = unit cost.
+  - Remainder: every other item uses its fixed unit cost, or its current cost if none is set. The remainder item takes what is left of the set price ÷ its quantity per set.
+- If the remainder would be below zero, refuse to save and explain why.
+
+### Total paid
+- On any receipt, an admin can enter either the price per unit or the total paid, including shipping, tax and fees. The app divides the total by the quantity.
+
 ### What the admin can do
 - Add, rename, reorder or retire reasons.
 - Set the report line name for each reason and each kit type. The CPA firm can then receive the names it uses.
-- Correct the date, reason, kit type, note or price paid on an existing transaction. Quantity is changed only by an adjustment. Every correction is recorded: old value, new value, who, when.
-- Lock a period by setting a "locked through" date. No transaction, correction or cost change dated on or before it can be saved, by any role. An admin can move the date back. Each change of the lock date is recorded. Enforce this in the database as well as in the app.
+- Correct the date, reason, kit type, note or price paid on an existing transaction. Every correction is recorded: old value, new value, who, when.
+- Lock a period by setting a "locked through" date, and move the date back later if needed.
+
+### Correction, deletion and lock rules
+Enforce these in the database as well as in the app.
+- Only active admins can correct a transaction. Only its date, note, kit type, reason and price paid can be corrected. Quantity, item, transaction type, creator and entry time can never be changed. Quantity is changed only by an adjustment.
+- An active user can delete only a transaction they created within the last 5 minutes. This applies to admins too. It exists for the Undo button and for undoing a receipt whose prices could not be saved. Every deletion is recorded.
+- Nothing dated on or before the "locked through" date can be added, corrected or deleted, by any role. This covers transactions, cost changes (by effective date) and prices paid (by the date of the receipt). When a date is corrected, both the old and the new date must be outside the locked period.
+- The error message states the locked through date.
+- Only active admins can change the lock date. Each change is recorded: old date, new date, who, when.
 
 ### Safety change
 - Remove the "Level Zero Reset" function and its component. It deletes every transaction, which would erase the accounting history.
@@ -158,3 +179,7 @@ Items used in more than one kit type, such as drones, appear once in inventory v
 8. **Locked period.** With January locked, a transaction dated January 31 is refused in the app and in the database.
 9. **Access.** A warehouse user cannot open `/reports` and cannot read any cost.
 10. **Similar kit names.** An "Essentials Large Class" shipment is never counted as "Essentials."
+11. **Set with a remainder.** iCode Tello box at $125.00 with battery $15.7417, propeller set $1.6062 and cable $1.262. Drone cost: $106.3901.
+12. **Set with several of one item.** Camrise Tello Boost Combo at $249.00 with the same costs and charging hub $10.9582. Drone cost: $187.9485.
+13. **Set split equally.** IPAK Little Legends set at $528.03. LLG-001, LLG-004 and LLG-101: $105.606. LLG-002: $26.4015. LLG-005: $52.803.
+14. **Total paid.** A total of $4,068.11 for 250 units is $16.27244 per unit.

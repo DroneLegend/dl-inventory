@@ -15,22 +15,29 @@ import ItemSearch, { type SearchableItem } from './item-search'
 import SuccessToast from './success-toast'
 import { shipIndividualItem, undoTransaction } from '@/app/(protected)/warehouse/actions'
 import { todayInEastern, isFutureInEastern } from '@/lib/dates'
+import { MOVEMENT_ERRORS, type Reason } from '@/lib/reasons'
 import { Send } from 'lucide-react'
 import type { Language } from './warehouse-ui'
 
 type Props = {
   items: SearchableItem[]
   inventory: { item_id: string; quantity_on_hand: number }[]
+  reasons: Reason[] // active shipment reasons, in order
+  kitTypes: { id: string; name: string }[]
   lang: Language
 }
 
 const TEXT = {
   en: {
     title: 'Ship One Item',
-    subtitle: 'Pick the item that is leaving. Type how many. Press save.',
+    subtitle: 'Pick the item that is leaving. Type how many. Pick why. Press save.',
     itemLabel: 'Item',
     stockLabel: 'In stock now:',
     qtyLabel: 'How many are leaving?',
+    reasonLabel: 'Reason',
+    reasonPick: 'Pick a reason...',
+    kitLabel: 'Kit Type',
+    kitPick: 'Pick a kit type...',
     refLabel: 'Reference',
     notesLabel: 'Notes',
     optional: 'optional',
@@ -46,10 +53,14 @@ const TEXT = {
   },
   es: {
     title: 'Enviar un Objeto',
-    subtitle: 'Elija el objeto que sale. Escriba cuantos. Presione guardar.',
+    subtitle: 'Elija el objeto que sale. Escriba cuantos. Elija por que. Presione guardar.',
     itemLabel: 'Objeto',
     stockLabel: 'En inventario:',
     qtyLabel: '¿Cuantos salen?',
+    reasonLabel: 'Razon',
+    reasonPick: 'Elija una razon...',
+    kitLabel: 'Tipo de Kit',
+    kitPick: 'Elija un tipo de kit...',
     refLabel: 'Referencia',
     notesLabel: 'Notas',
     optional: 'opcional',
@@ -67,9 +78,11 @@ const TEXT = {
 
 const UNDO_WINDOW = 30
 
-export default function ShipItemsForm({ items, inventory, lang }: Props) {
+export default function ShipItemsForm({ items, inventory, reasons, kitTypes, lang }: Props) {
   const [selectedItem, setSelectedItem] = useState<SearchableItem | null>(null)
   const [quantity, setQuantity] = useState('')
+  const [reasonId, setReasonId] = useState('')
+  const [kitTypeId, setKitTypeId] = useState('')
   const [reference, setReference] = useState('')
   const [notes, setNotes] = useState('')
   // The day the item actually left. Defaults to today in Eastern time.
@@ -93,21 +106,28 @@ export default function ShipItemsForm({ items, inventory, lang }: Props) {
 
   const onHand = selectedItem ? (inventoryMap.get(selectedItem.id) ?? 0) : null
   const qty = parseInt(quantity)
+  // Some reasons (like "Part of a kit order") also ask for the kit type
+  const needsKitType = reasons.find((r) => r.id === reasonId)?.needs_kit_type ?? false
   const wouldGoNegative = onHand !== null && !isNaN(qty) && qty > 0 && qty > onHand
 
   function handleSubmit() {
     if (!selectedItem) { setError(t.itemError); return }
     if (isNaN(qty) || qty < 1) { setError(t.qtyError); return }
+    if (!reasonId) { setError(MOVEMENT_ERRORS.reason_missing[lang]); return }
+    if (needsKitType && !kitTypeId) { setError(MOVEMENT_ERRORS.kit_type_missing[lang]); return }
     // Block future dates here for fast feedback; the server checks again.
     if (isFutureInEastern(txDate)) { setError(t.futureError); return }
     setError(null)
 
     startTransition(async () => {
       const result = await shipIndividualItem({
-        itemId: selectedItem.id, quantity: qty, reference, notes,
+        itemId: selectedItem.id, quantity: qty, reasonId, kitTypeId, reference, notes,
         transactionDate: txDate,
       })
-      if (result.error) { setError(result.error); return }
+      if (result.error) {
+        setError(result.errorCode ? MOVEMENT_ERRORS[result.errorCode][lang] : result.error)
+        return
+      }
 
       setToast({
         message: `Shipped ${qty} × ${selectedItem.name}`,
@@ -116,6 +136,8 @@ export default function ShipItemsForm({ items, inventory, lang }: Props) {
       })
       setSelectedItem(null)
       setQuantity('')
+      setReasonId('')
+      setKitTypeId('')
       setReference('')
       setNotes('')
       setTxDate(todayInEastern())
@@ -189,6 +211,48 @@ export default function ShipItemsForm({ items, inventory, lang }: Props) {
             </div>
           )}
         </div>
+
+        {/* Reason — why the item is leaving */}
+        <div className="space-y-1.5">
+          <label htmlFor="ship-reason" className="text-xs font-bold text-slate-700 uppercase tracking-wide">
+            {t.reasonLabel} *
+          </label>
+          <select
+            id="ship-reason"
+            value={reasonId}
+            onChange={(e) => { setReasonId(e.target.value); setKitTypeId(''); setError(null) }}
+            disabled={isPending}
+            className="w-full h-14 rounded-xl border-2 border-red-200 focus:border-red-500 bg-white px-3
+                       text-base font-bold text-black outline-none"
+          >
+            <option value="">{t.reasonPick}</option>
+            {reasons.map((r) => (
+              <option key={r.id} value={r.id}>{lang === 'es' ? r.name_es : r.name}</option>
+            ))}
+          </select>
+        </div>
+
+        {/* Kit type — only when the reason needs one */}
+        {needsKitType && (
+          <div className="space-y-1.5">
+            <label htmlFor="ship-kit-type" className="text-xs font-bold text-slate-700 uppercase tracking-wide">
+              {t.kitLabel} *
+            </label>
+            <select
+              id="ship-kit-type"
+              value={kitTypeId}
+              onChange={(e) => { setKitTypeId(e.target.value); setError(null) }}
+              disabled={isPending}
+              className="w-full h-14 rounded-xl border-2 border-red-200 focus:border-red-500 bg-white px-3
+                       text-base font-bold text-black outline-none"
+            >
+              <option value="">{t.kitPick}</option>
+              {kitTypes.map((k) => (
+                <option key={k.id} value={k.id}>{k.name}</option>
+              ))}
+            </select>
+          </div>
+        )}
 
         {/* Ship date — defaults to today (Eastern), no future dates */}
         <div className="space-y-1.5">
