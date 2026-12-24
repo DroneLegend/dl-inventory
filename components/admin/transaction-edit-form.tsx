@@ -6,12 +6,18 @@
 // Corrects the date, reason, kit type and note of one transaction. It opens in
 // the Transaction Log, directly below the transaction it belongs to.
 //
+// For a kit shipment, the correction can be applied to all its lines at once.
+//
 // Which fields are shown depends on the kind of transaction. The rules are in
 // lib/transaction-edit.ts, and the server checks them again when saving.
 // -----------------------------------------------------------------------------
 
-import { useState } from 'react'
-import { saveTransactionEdit } from '@/app/(protected)/transactions/actions'
+import { useEffect, useState } from 'react'
+import {
+  getShipmentSummary,
+  saveShipmentEdit,
+  saveTransactionEdit,
+} from '@/app/(protected)/transactions/actions'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -41,7 +47,7 @@ type Props = {
   kitTypes: EditKitType[]
   isSaving: boolean
   onSavingChange: (isSaving: boolean) => void
-  onSaved: () => void
+  onSaved: (message: string) => void // the confirmation to show
   onCancel: () => void
 }
 
@@ -60,6 +66,12 @@ export default function TransactionEditForm({
   const [draft, setDraft] = useState(values)
   const [error, setError] = useState<string | null>(null)
 
+  // Kit shipments only: what the server says about all lines of the shipment.
+  // null while loading, 'failed' if it could not be loaded.
+  const [shipment, setShipment] =
+    useState<{ lineCount: number; allMatch: boolean } | 'failed' | null>(null)
+  const [applyToAll, setApplyToAll] = useState(false)
+
   // Work out which fields this transaction has
   const kind = getTransactionKind(transactionType, original)
   const showReason = kind === 'shipment' || kind === 'adjustment'
@@ -72,6 +84,25 @@ export default function TransactionEditForm({
   )
   const kitTypeChoices = offeredChoices(kitTypes, original.kitTypeId)
 
+  // Load the shipment when the form opens
+  useEffect(() => {
+    if (kind !== 'kit_shipment') return
+    let isClosed = false // ignore the answer if the form was closed meanwhile
+    getShipmentSummary(transactionId)
+      .then((result) => {
+        if (!isClosed) setShipment(result.error !== null ? 'failed' : result)
+      })
+      .catch(() => {
+        if (!isClosed) setShipment('failed')
+      })
+    return () => { isClosed = true }
+  }, [kind, transactionId])
+
+  // The number of lines Save will change together, or null for just this one
+  const canApplyToAll =
+    shipment !== null && shipment !== 'failed' && shipment.allMatch && shipment.lineCount >= 2
+  const linesToSave = canApplyToAll && applyToAll ? shipment.lineCount : null
+
   // Update one field and keep the others
   function change(field: Partial<EditValues>) {
     setDraft((current) => ({ ...current, ...field }))
@@ -82,14 +113,17 @@ export default function TransactionEditForm({
     setError(null)
     onSavingChange(true)
     try {
-      const result = await saveTransactionEdit(transactionId, original, {
+      const values: EditValues = {
         ...draft,
         // Send only the fields this transaction has
         reasonId: showReason ? draft.reasonId : null,
         kitTypeId: showKitType ? draft.kitTypeId : null,
-      })
+      }
+      const result = linesToSave !== null
+        ? await saveShipmentEdit(transactionId, original, values, linesToSave)
+        : await saveTransactionEdit(transactionId, original, values)
       if (result.error !== null) setError(result.error)
-      else onSaved()
+      else onSaved(linesToSave !== null ? `${linesToSave} lines saved.` : 'Transaction saved.')
     } catch {
       // No answer from the server, so we cannot know if it was saved
       setError('No answer from the server. Reload the page to see if the change was saved.')
@@ -178,10 +212,40 @@ export default function TransactionEditForm({
         />
       </div>
 
+      {/* Kit shipments: correct every line at once, or say why that is not possible */}
+      {kind === 'kit_shipment' && shipment === null && (
+        <p className="text-sm text-slate-500">Loading the other lines of this kit shipment…</p>
+      )}
+      {shipment === 'failed' && (
+        <p className="text-sm text-red-600">
+          The other lines of this kit shipment could not be loaded. You can still correct this line.
+        </p>
+      )}
+      {shipment !== null && shipment !== 'failed' && !shipment.allMatch && (
+        <p className="text-sm text-slate-600">
+          The lines of this kit shipment do not all have the same date, kit type and note, so they
+          must be corrected one at a time.
+        </p>
+      )}
+      {canApplyToAll && (
+        <label className="flex items-center gap-2 text-sm text-slate-800">
+          <input
+            type="checkbox" checked={applyToAll} disabled={isSaving}
+            onChange={(e) => {
+              setApplyToAll(e.target.checked)
+              setError(null)
+            }}
+          />
+          {`Apply to all ${shipment.lineCount} lines of this kit shipment`}
+        </label>
+      )}
+
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
 
       <div className="flex gap-2">
-        <Button type="submit" disabled={isSaving}>{isSaving ? 'Saving…' : 'Save'}</Button>
+        <Button type="submit" disabled={isSaving}>
+          {isSaving ? 'Saving…' : linesToSave !== null ? `Save ${linesToSave} lines` : 'Save'}
+        </Button>
         <Button type="button" variant="outline" disabled={isSaving} onClick={onCancel}>Cancel</Button>
       </div>
     </form>

@@ -49,6 +49,11 @@ export const EDIT_ERRORS = {
   reasonNotAllowed: 'This kind of transaction does not have a reason.',
   kitTypeNotAllowed: 'This kind of transaction does not have a kit type.',
   notReadable: 'The form could not be read. Reload the page and try again.',
+  notKitShipment: 'This transaction is not part of a kit shipment. Nothing was saved. Reload the page and try again.',
+  linesDiffer:
+    'The lines of this kit shipment do not all have the same date, kit type and note. Nothing was saved. Reload the page and try again.',
+  lineCountChanged:
+    'The number of lines in this kit shipment has changed. Nothing was saved. Reload the page and try again.',
 } as const
 
 // ---- Helpers -----------------------------------------------------------------
@@ -148,4 +153,33 @@ export function checkTransactionEdit({ transactionType, saved, draft, reason, ki
 
   if (sameValues(values, saved)) return refuse(EDIT_ERRORS.noChanges)
   return { values, error: null }
+}
+
+// ---- Whole kit shipments -----------------------------------------------------
+// A kit shipment is saved as one transaction ("line") per item. Its lines can be
+// corrected together, but only while they all hold the same four values.
+
+// Do all lines of a shipment have the same date, note, reason and kit type?
+export function allLinesMatch(lines: EditValues[]): boolean {
+  return lines.length > 0 && lines.every((line) => sameValues(line, lines[0]))
+}
+
+// Check the lines just before saving. Returns an error message, or null if they
+// are still exactly what the admin saw.
+export function checkShipmentLines(
+  lines: EditValues[], // what the lines hold now
+  original: EditValues, // what the admin saw
+  expectedCount: number // how many lines the admin saw
+): string | null {
+  if (lines.length !== expectedCount) return EDIT_ERRORS.lineCountChanged
+  if (!lines.every((line) => sameValues(line, original))) return EDIT_ERRORS.linesDiffer
+  return null
+}
+
+// Compare how many lines were saved with how many should have been. Returns an
+// error message, or null if every line was saved.
+export function checkSavedCount(savedCount: number, expectedCount: number): string | null {
+  if (savedCount === expectedCount) return null
+  if (savedCount === 0) return EDIT_ERRORS.outOfDate
+  return `Only ${savedCount} of ${expectedCount} lines were saved. Reload the page and check this kit shipment.`
 }

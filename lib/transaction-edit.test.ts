@@ -4,6 +4,9 @@ import { describe, expect, it } from 'vitest'
 import { dayAfter, todayInEastern } from './dates'
 import { MOVEMENT_ERRORS } from './reasons'
 import {
+  allLinesMatch,
+  checkSavedCount,
+  checkShipmentLines,
   checkTransactionEdit,
   EDIT_ERRORS,
   getTransactionKind,
@@ -196,4 +199,53 @@ it('recognizes values that have the wrong shape', () => {
   for (const bad of [null, 'x', {}, { ...EMPTY, date: null }, { ...EMPTY, note: 5 }, { ...EMPTY, reasonId: {} }]) {
     expect(isEditValues(bad)).toBe(false)
   }
+})
+
+describe('all lines of a kit shipment', () => {
+  const line: EditValues = {
+    date: '2026-01-10', note: 'Kit shipment: 1× Essentials', reasonId: null, kitTypeId: 'essentials',
+  }
+  // Three lines, with one value changed on the last one
+  const linesWith = (change: Partial<EditValues>) => [line, { ...line }, { ...line, ...change }]
+
+  it('match when every value is the same', () => {
+    expect(allLinesMatch(linesWith({}))).toBe(true)
+    expect(checkShipmentLines(linesWith({}), line, 3)).toBeNull()
+    // Empty notes on every line are the same too
+    const noNote = { ...line, note: null }
+    expect(allLinesMatch([noNote, { ...noNote }])).toBe(true)
+  })
+
+  it('do not match with a different date, note or kit type', () => {
+    for (const change of [{ date: '2026-01-11' }, { note: 'Other' }, { note: null }, { kitTypeId: 'large' }]) {
+      expect(allLinesMatch(linesWith(change))).toBe(false)
+      expect(checkShipmentLines(linesWith(change), line, 3)).toBe(EDIT_ERRORS.linesDiffer)
+    }
+    // Text on the last line, when the first line has no note
+    expect(allLinesMatch([{ ...line, note: null }, line])).toBe(false)
+  })
+
+  it('are refused when they match each other but not what the admin saw', () => {
+    expect(checkShipmentLines(linesWith({}), { ...line, date: '2026-01-09' }, 3)).toBe(EDIT_ERRORS.linesDiffer)
+  })
+
+  it('handles a shipment with one line, or none', () => {
+    expect(allLinesMatch([line])).toBe(true)
+    expect(checkShipmentLines([line], line, 1)).toBeNull()
+    expect(allLinesMatch([])).toBe(false)
+  })
+
+  it('are refused when the number of lines changed', () => {
+    expect(checkShipmentLines(linesWith({}), line, 4)).toBe(EDIT_ERRORS.lineCountChanged)
+    expect(checkShipmentLines(linesWith({}), line, 2)).toBe(EDIT_ERRORS.lineCountChanged)
+    expect(checkShipmentLines([], line, 3)).toBe(EDIT_ERRORS.lineCountChanged)
+  })
+
+  it('reports how many lines were saved', () => {
+    expect(checkSavedCount(23, 23)).toBeNull()
+    expect(checkSavedCount(0, 23)).toBe(EDIT_ERRORS.outOfDate)
+    expect(checkSavedCount(20, 23)).toBe(
+      'Only 20 of 23 lines were saved. Reload the page and check this kit shipment.'
+    )
+  })
 })

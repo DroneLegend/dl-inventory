@@ -218,12 +218,12 @@ export default function TransactionLog({ filters, items, editOptions, messages, 
   const isBusy = isPending || isSaving
 
   // Short confirmation after a correction. It goes away by itself.
-  const [showSaved, setShowSaved] = useState(false)
+  const [savedMessage, setSavedMessage] = useState<string | null>(null)
   useEffect(() => {
-    if (!showSaved) return
-    const timer = setTimeout(() => setShowSaved(false), 5000)
+    if (savedMessage === null) return
+    const timer = setTimeout(() => setSavedMessage(null), 5000)
     return () => clearTimeout(timer)
-  }, [showSaved])
+  }, [savedMessage])
 
   // The address of the results being shown
   const currentHref = buildTransactionsHref(filters, results?.page)
@@ -271,9 +271,9 @@ export default function TransactionLog({ filters, items, editOptions, messages, 
           isSaving={isSaving}
           onSavingChange={(saving) => {
             setIsSaving(saving)
-            if (saving) setShowSaved(false) // clear the previous confirmation
+            if (saving) setSavedMessage(null) // clear the previous confirmation
           }}
-          onSaved={() => setShowSaved(true)}
+          onSaved={setSavedMessage}
           onPage={(page) => goTo(filters, page)}
         />
       )}
@@ -281,9 +281,9 @@ export default function TransactionLog({ filters, items, editOptions, messages, 
       {/* Stays in view wherever the page is scrolled, because the corrected
           transaction may have moved or no longer match the search */}
       <div role="status" className="fixed bottom-6 right-6 z-50">
-        {showSaved && (
+        {savedMessage !== null && (
           <p className="rounded-lg bg-green-700 px-4 py-2.5 text-sm font-medium text-white shadow-lg">
-            Transaction saved.
+            {savedMessage}
           </p>
         )}
       </div>
@@ -302,7 +302,7 @@ function ResultsTable({
   isPending: boolean
   isSaving: boolean
   onSavingChange: (isSaving: boolean) => void
-  onSaved: () => void
+  onSaved: (message: string) => void
   onPage: (page: number) => void
 }) {
   const { transactions, total, page, lastPage, start } = results
@@ -342,6 +342,7 @@ function ResultsTable({
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50">
+                  <th className="relative px-4 py-3"><span className="sr-only">Edit</span></th>
                   <th className="px-4 py-3 text-left font-semibold text-slate-500 text-xs uppercase tracking-wide whitespace-nowrap">Transaction Date</th>
                   <th className="px-4 py-3 text-left font-semibold text-slate-500 text-xs uppercase tracking-wide whitespace-nowrap">Logged At</th>
                   <th className="px-4 py-3 text-left font-semibold text-slate-500 text-xs uppercase tracking-wide">Item</th>
@@ -351,7 +352,6 @@ function ResultsTable({
                   <th className="px-4 py-3 text-left font-semibold text-slate-500 text-xs uppercase tracking-wide">Kit Type</th>
                   <th className="px-4 py-3 text-left font-semibold text-slate-500 text-xs uppercase tracking-wide">Notes</th>
                   <th className="px-4 py-3 text-left font-semibold text-slate-500 text-xs uppercase tracking-wide">Logged By</th>
-                  <th className="sticky right-0 bg-slate-50 px-4 py-3"><span className="sr-only">Edit</span></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -369,7 +369,19 @@ function ResultsTable({
 
                   return (
                     <Fragment key={tx.id}>
-                    <tr className="group hover:bg-slate-50 transition-colors">
+                    <tr className="hover:bg-slate-50 transition-colors">
+
+                      {/* Opens the edit form below this row */}
+                      <td className="px-4 py-3">
+                        <Button
+                          variant="outline" size="sm"
+                          disabled={isBusy || editOptions === null}
+                          aria-expanded={editingId === tx.id}
+                          onClick={() => setEditingId(tx.id)}
+                        >
+                          Edit
+                        </Button>
+                      </td>
 
                       {/* The day the movement happened — the audit date */}
                       <td className="px-4 py-3 text-slate-700 font-medium whitespace-nowrap text-xs">
@@ -422,19 +434,6 @@ function ResultsTable({
                         {tx.profiles?.full_name ?? tx.profiles?.email ?? '—'}
                       </td>
 
-                      {/* Opens the edit form below this row. Always in view, even
-                          when the table is too wide for the screen. */}
-                      <td className="sticky right-0 bg-white group-hover:bg-slate-50 px-4 py-3 text-right transition-colors">
-                        <Button
-                          variant="outline" size="sm"
-                          disabled={isBusy || editOptions === null}
-                          aria-expanded={editingId === tx.id}
-                          onClick={() => setEditingId(tx.id)}
-                        >
-                          Edit
-                        </Button>
-                      </td>
-
                     </tr>
 
                     {/* Edit form, in a full-width row of its own */}
@@ -460,9 +459,9 @@ function ResultsTable({
                               kitTypes={editOptions.kitTypes}
                               isSaving={isSaving}
                               onSavingChange={onSavingChange}
-                              onSaved={() => {
+                              onSaved={(message) => {
                                 setEditingId(null)
-                                onSaved()
+                                onSaved(message)
                               }}
                               onCancel={() => setEditingId(null)}
                             />
