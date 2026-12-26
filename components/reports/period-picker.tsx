@@ -21,6 +21,7 @@ import {
   type PeriodType,
   type ReportChoices,
   type ReportMode,
+  type ReportView,
 } from '@/lib/report-periods'
 import { MAX_PERIODS } from '@/lib/reports'
 import { cn } from '@/lib/utils'
@@ -28,10 +29,16 @@ import { cn } from '@/lib/utils'
 const SELECT_CLASS =
   'h-8 w-full rounded-lg border border-input bg-transparent px-2 text-sm outline-none focus-visible:border-ring'
 
+const VIEW_LABELS: Record<ReportView, string> = {
+  value: 'Inventory value',
+  movement: 'Movement',
+}
 const MODE_LABELS: Record<ReportMode, string> = {
   periods: 'Periods',
   dates: 'Balances on dates',
 }
+// The Movement view has no balances on dates
+const MOVEMENT_MODE_LABELS = { periods: MODE_LABELS.periods }
 const TYPE_LABELS: Record<PeriodType, string> = {
   day: 'Day', week: 'Week', month: 'Month', quarter: 'Quarter', year: 'Year', custom: 'Custom dates',
 }
@@ -90,7 +97,13 @@ function PickerForm({ choices, today }: Props) {
     >
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <SelectField
-          id="report-mode" label="Mode" value={draft.mode} labels={MODE_LABELS}
+          id="report-view" label="View" value={draft.view} labels={VIEW_LABELS}
+          // The periods stay as they are, so the same ones can be seen both ways
+          onChange={(view) => change(view === 'movement' ? { view, mode: 'periods' } : { view })}
+        />
+        <SelectField
+          id="report-mode" label="Mode" value={draft.mode}
+          labels={draft.view === 'movement' ? MOVEMENT_MODE_LABELS : MODE_LABELS}
           onChange={(mode) => change({ mode })}
         />
         {draft.mode === 'periods' && (
@@ -174,7 +187,7 @@ function SelectField<T extends string>({ id, label, value, labels, onChange }: {
   id: string
   label: string
   value: T
-  labels: Record<T, string>
+  labels: Partial<Record<T, string>> // only the options to offer
   onChange: (value: T) => void
 }) {
   return (

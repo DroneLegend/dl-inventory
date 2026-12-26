@@ -14,12 +14,16 @@ import type { BalanceRow, DateBalances, PeriodReport } from './reports'
 
 type Item = { id: string; sku: string; name: string; is_active: boolean }
 
-// One period or date, with every item's balance at its end
-export type ValueColumn = {
+// What stands above one period or date. Both report tables use it.
+export type ColumnHeading = {
   key: string
   name: string // "December 2026"
   dates: string | null // "Dec 1 to Dec 24", or null if the name says it all
   isToDate: boolean
+}
+
+// One period or date, with every item's balance at its end
+export type ValueColumn = ColumnHeading & {
   balances: BalanceRow[]
   totals: { units: number; value: number } // known dollars only
   noCostItems: number
@@ -62,12 +66,17 @@ export type ValueView = {
 
 // ---- Columns -----------------------------------------------------------------
 
+export function headingFromPeriod(
+  { start, end, isToDate }: Pick<PeriodReport, 'start' | 'end' | 'isToDate'>,
+  type: PeriodType
+): ColumnHeading {
+  return { key: `${start}_${end}`, ...periodHeading(type, { start, end }), isToDate }
+}
+
 // Each period, with the balances at its end
 export function columnsFromPeriods(reports: PeriodReport[], type: PeriodType): ValueColumn[] {
-  return reports.map(({ start, end, isToDate, movement: { rows, totals } }) => ({
-    key: `${start}_${end}`,
-    ...periodHeading(type, { start, end }),
-    isToDate,
+  return reports.map(({ movement: { rows, totals }, ...period }) => ({
+    ...headingFromPeriod(period, type),
     balances: rows.map((row) => ({
       itemId: row.itemId,
       isExcluded: row.isExcluded,

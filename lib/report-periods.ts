@@ -9,7 +9,8 @@
 // an error message, and the page must then show no numbers.
 //
 // The address holds:
-//   mode      periods (default) or dates
+//   view      value (default) or movement
+//   mode      periods (default) or dates. The Movement view only has periods.
 //   type      day, week, month (default), quarter, year or custom
 //   compare   previous (default), earlier or choose
 //   count     1 to 12, default 2. Not used with "choose".
@@ -25,10 +26,12 @@
 import { formatDateOnly, validateCalendarDate } from './dates'
 import { MAX_PERIODS, type Period } from './reports'
 
+export const REPORT_VIEWS = ['value', 'movement'] as const
 export const REPORT_MODES = ['periods', 'dates'] as const
 export const PERIOD_TYPES = ['day', 'week', 'month', 'quarter', 'year', 'custom'] as const
 export const COMPARISONS = ['previous', 'earlier', 'choose'] as const
 
+export type ReportView = (typeof REPORT_VIEWS)[number]
 export type ReportMode = (typeof REPORT_MODES)[number]
 export type PeriodType = (typeof PERIOD_TYPES)[number]
 export type Comparison = (typeof COMPARISONS)[number]
@@ -36,6 +39,7 @@ export type Comparison = (typeof COMPARISONS)[number]
 // What the form shows. Count, periods and dates stay text, exactly as in the
 // address, so the form can still show a value that was refused.
 export type ReportChoices = {
+  view: ReportView
   mode: ReportMode
   type: PeriodType
   compare: Comparison
@@ -210,9 +214,10 @@ export function defaultPeriods(type: PeriodType, compare: Comparison, today: str
     .map((period) => periodText(type, period))
 }
 
-// This month and the previous month
+// Inventory value for this month and the previous month
 export function defaultChoices(today: string): ReportChoices {
   return {
+    view: 'value',
     mode: 'periods',
     type: 'month',
     compare: 'previous',
@@ -226,6 +231,7 @@ export function defaultChoices(today: string): ReportChoices {
 
 // How each address value is called in messages
 const VALUE_NAMES = {
+  view: 'view',
   mode: 'mode',
   type: 'period type',
   compare: 'comparison',
@@ -237,9 +243,9 @@ type Key = keyof typeof VALUE_NAMES
 
 // The address values that a set of choices uses
 function keysFor({ mode, compare }: Pick<ReportChoices, 'mode' | 'compare'>): Key[] {
-  if (mode === 'dates') return ['mode', 'date']
-  if (compare === 'choose') return ['mode', 'type', 'compare', 'period']
-  return ['mode', 'type', 'compare', 'count', 'period']
+  if (mode === 'dates') return ['view', 'mode', 'date']
+  if (compare === 'choose') return ['view', 'mode', 'type', 'compare', 'period']
+  return ['view', 'mode', 'type', 'compare', 'count', 'period']
 }
 
 // Read the address. `periods` and `dates` are ready for lib/reports.ts, oldest
@@ -276,11 +282,21 @@ export function parseReportSearch(params: RawSearchParams, today: string): {
     return option ?? fallback
   }
 
+  choices.view = readOption('view', REPORT_VIEWS, choices.view)
   choices.mode = readOption('mode', REPORT_MODES, choices.mode)
   choices.type = readOption('type', PERIOD_TYPES, choices.type)
   choices.compare = readOption('compare', COMPARISONS, choices.compare)
   choices.periods = defaultPeriods(choices.type, choices.compare, today)
-  // The rest cannot be understood without these three
+
+  // Movement happens during a period, so there is none on a single date. The
+  // form goes back to periods, and keeps the dates for the Inventory value view.
+  if (choices.view === 'movement' && choices.mode === 'dates') {
+    errors.push('The Movement view works with periods only. For balances on dates, choose the Inventory value view.')
+    choices.mode = 'periods'
+    choices.dates = readAll('date') ?? choices.dates
+  }
+
+  // The rest cannot be understood without these four
   if (errors.length > 0) return result([], [])
 
   // A value that these choices do not use would otherwise be ignored silently
@@ -373,6 +389,7 @@ function tooEarly(): string {
 export function buildReportsHref(choices: ReportChoices): string {
   const params = new URLSearchParams()
   const values: Record<Key, string[]> = {
+    view: [choices.view],
     mode: [choices.mode],
     type: [choices.type],
     compare: [choices.compare],

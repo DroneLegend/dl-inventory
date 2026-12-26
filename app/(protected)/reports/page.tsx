@@ -9,6 +9,7 @@
 // -----------------------------------------------------------------------------
 
 import InventoryValueTable from '@/components/reports/inventory-value-table'
+import MovementTable from '@/components/reports/movement-table'
 import PeriodPicker from '@/components/reports/period-picker'
 import { requireActiveAdmin } from '@/lib/auth'
 import { formatTimestamp, todayInEastern } from '@/lib/dates'
@@ -18,7 +19,8 @@ import {
   columnsFromPeriods,
   type ValueColumn,
 } from '@/lib/inventory-value'
-import { loadReportData, type ReportItemInfo } from '@/lib/report-data'
+import { buildMovementView } from '@/lib/movement-view'
+import { loadReportData } from '@/lib/report-data'
 import { parseReportSearch, type RawSearchParams } from '@/lib/report-periods'
 import { buildDateBalances, buildPeriodReports } from '@/lib/reports'
 
@@ -27,25 +29,33 @@ export const metadata = {
 }
 
 type Search = ReturnType<typeof parseReportSearch>
-type Report =
-  | { items: ReportItemInfo[]; columns: ValueColumn[]; error: null }
-  | { items: null; columns: null; error: string }
+type Report = { table: React.ReactNode; error: null } | { table: null; error: string }
 
-// Load the data and calculate one column for each period or date
+// Load the data once, calculate the periods or dates, and build the chosen table
 async function runReport({ choices, periods, dates }: Search, today: string): Promise<Report> {
-  const refuse = (error: string): Report => ({ items: null, columns: null, error })
+  const refuse = (error: string): Report => ({ table: null, error })
 
   const data = await loadReportData()
   if (data === null) return refuse('The report data could not be loaded. Reload the page to try again.')
+  const runAt = formatTimestamp(new Date().toISOString())
+
+  const showValue = (columns: ValueColumn[]): Report => ({
+    table: <InventoryValueTable columns={columns} view={buildValueView(data.items, columns)} runAt={runAt} />,
+    error: null,
+  })
 
   if (choices.mode === 'dates') {
     const { balances, error } = buildDateBalances({ ...data, today, dates })
-    if (error !== null) return refuse(error)
-    return { items: data.items, columns: columnsFromDates(balances), error: null }
+    return error !== null ? refuse(error) : showValue(columnsFromDates(balances))
   }
+
   const { reports, error } = buildPeriodReports({ ...data, today, periods })
   if (error !== null) return refuse(error)
-  return { items: data.items, columns: columnsFromPeriods(reports, choices.type), error: null }
+  if (choices.view === 'movement') {
+    const view = buildMovementView(data.items, reports, choices.type)
+    return { table: <MovementTable view={view} runAt={runAt} />, error: null }
+  }
+  return showValue(columnsFromPeriods(reports, choices.type))
 }
 
 export default async function ReportsPage({ searchParams }: { searchParams: RawSearchParams }) {
@@ -78,13 +88,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: RawS
         </div>
       )}
 
-      {report?.columns && (
-        <InventoryValueTable
-          columns={report.columns}
-          view={buildValueView(report.items, report.columns)}
-          runAt={formatTimestamp(new Date().toISOString())}
-        />
-      )}
+      {report?.table}
 
     </div>
   )

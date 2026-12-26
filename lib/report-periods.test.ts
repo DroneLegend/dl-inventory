@@ -27,7 +27,7 @@ describe('defaults', () => {
   it('opens with this month and the previous month', () => {
     const result = parse({})
     expect(result.choices).toEqual(defaultChoices(TODAY))
-    expect(result.choices).toMatchObject({ mode: 'periods', type: 'month', compare: 'previous', count: '2' })
+    expect(result.choices).toMatchObject({ view: 'value', mode: 'periods', type: 'month', compare: 'previous', count: '2' })
     expect(list(result.periods)).toEqual(['2026-11-01..2026-11-30', '2026-12-01..2026-12-31'])
     expect(result.errors).toEqual([])
   })
@@ -205,6 +205,7 @@ describe('reading the address', () => {
       {},
       { mode: 'dates', date: ['2026-12-01', '2026-01-30'] },
       { type: 'quarter', compare: 'earlier', period: '2026-Q2', count: '4' },
+      { view: 'movement', type: 'week', period: '2026-05-06', count: '3' },
       { type: 'custom', compare: 'choose', period: ['2026-01-05..2026-02-03', '2025-01-05..2025-02-03'] },
     ]
     for (const address of addresses) {
@@ -215,6 +216,45 @@ describe('reading the address', () => {
       expect(before.errors).toEqual([])
       expect(parse(params)).toEqual(before)
     }
+  })
+})
+
+describe('view', () => {
+  it('means Inventory value when it is missing, so old bookmarks still work', () => {
+    const old = { mode: 'periods', type: 'month', compare: 'previous', count: '3', period: '2026-05' }
+    expect(parse(old)).toMatchObject({ choices: { view: 'value' }, errors: [] })
+    expect(parse({ ...old, view: 'value' })).toEqual(parse(old))
+  })
+
+  it('reads the Movement view with the same periods', () => {
+    const address = { type: 'quarter', compare: 'earlier', period: '2026-Q2', count: '4' }
+    const movement = parse({ ...address, view: 'movement' })
+    expect(movement).toMatchObject({ choices: { view: 'movement', mode: 'periods' }, errors: [] })
+    expect(movement.periods).toEqual(parse(address).periods)
+    expect(parse({ view: 'movement', mode: 'periods' }).errors).toEqual([])
+  })
+
+  it('refuses an unknown or repeated view', () => {
+    expectRefused({ view: 'cogs' }, 'The page address has an unknown view.')
+    expectRefused({ view: '' }, 'The page address has an unknown view.')
+    expectRefused({ view: ['value', 'movement'] }, 'The page address has more than one view.')
+  })
+
+  it('refuses the Movement view on dates, and returns the form to periods', () => {
+    const address = { view: 'movement', mode: 'dates', date: ['2026-05-04', '2026-06-04'] }
+    expectRefused(
+      address,
+      'The Movement view works with periods only. For balances on dates, choose the Inventory value view.'
+    )
+    expect(parse(address).choices).toMatchObject({ mode: 'periods', dates: address.date })
+  })
+
+  it('is written in the address', () => {
+    const choices = defaultChoices(TODAY)
+    expect(buildReportsHref(choices)).toBe(
+      '/reports?view=value&mode=periods&type=month&compare=previous&count=2&period=2026-12'
+    )
+    expect(buildReportsHref({ ...choices, view: 'movement' })).toContain('view=movement&mode=periods')
   })
 })
 
