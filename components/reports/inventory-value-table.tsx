@@ -29,10 +29,10 @@ import {
   formatPercent,
   formatUnits,
   type Change,
-  type ColumnNotes,
   type ValueColumn,
   type ValueView,
 } from '@/lib/inventory-value'
+import { describeLeftOut, partlyKnownNote, valueFailures } from '@/lib/report-notes'
 import { cn } from '@/lib/utils'
 
 export default function InventoryValueTable({ columns, view, runAt }: {
@@ -40,26 +40,17 @@ export default function InventoryValueTable({ columns, view, runAt }: {
   view: ValueView
   runAt: string // for example "Dec 24, 2026, 3:15 PM"
 }) {
-  const { rows, totalChange, notes, partlyKnownSkus } = view
+  const { rows, totalChange, notes } = view
   const first = columns[0]
   const last = columns[columns.length - 1]
-  const hasFailures = notes.some((note) => note.failedSkus.length > 0)
+  const failures = valueFailures(columns, view)
+  const partlyKnown = partlyKnownNote(columns, view)
 
   return (
     <section className="space-y-4">
       <ReportTitle title="Inventory value" runAt={runAt} />
 
-      {hasFailures && (
-        <FailureBox>
-          <p className="font-semibold">
-            This report does not balance. The movements of these items do not add up to their closing
-            balance, so do not rely on their numbers.
-          </p>
-          {columns.map((column, i) => notes[i].failedSkus.length > 0 && (
-            <p key={column.key}>{`${column.name}: ${notes[i].failedSkus.join(', ')}`}</p>
-          ))}
-        </FailureBox>
-      )}
+      {failures.length > 0 && <FailureBox lines={failures} />}
 
       <TableBox label="Inventory value table">
         <thead className="sticky top-0 z-20">
@@ -137,11 +128,7 @@ export default function InventoryValueTable({ columns, view, runAt }: {
             {describeLeftOut(notes[i])}
           </p>
         ))}
-        {partlyKnownSkus.length > 0 && (
-          <p className="text-amber-700">
-            {`The change in total value is not only a change in stock. These items have a known value in only one of ${first.name} and ${last.name}: ${partlyKnownSkus.join(', ')}.`}
-          </p>
-        )}
+        {partlyKnown !== null && <p className="text-amber-700">{partlyKnown}</p>}
       </div>
     </section>
   )
@@ -160,20 +147,4 @@ function ChangeCells({ change, isExcluded }: { change: Change; isExcluded: boole
       <td className={cn(NUMBER_CELL, 'bg-slate-50')}>{formatPercent(change.percent)}</td>
     </>
   )
-}
-
-// Example: "1 item has no cost (ABC-001). 1 item with stock or activity is
-// excluded (MKT-002). They are not in the dollar totals."
-function describeLeftOut({ noCostItems, noCostSkus, excludedSkus }: ColumnNotes): string {
-  const noCost =
-    noCostItems === 0
-      ? '0 items have no cost.'
-      : `${noCostItems} ${noCostItems === 1 ? 'item has' : 'items have'} no cost (${noCostSkus.join(', ')}).`
-  const excluded =
-    excludedSkus.length === 0
-      ? '0 items with stock or activity are excluded.'
-      : `${excludedSkus.length} ${excludedSkus.length === 1 ? 'item' : 'items'} with stock or activity ${excludedSkus.length === 1 ? 'is' : 'are'} excluded (${excludedSkus.join(', ')}).`
-  const count = noCostItems + excludedSkus.length
-  if (count === 0) return `${noCost} ${excluded}`
-  return `${noCost} ${excluded} ${count === 1 ? 'It is' : 'They are'} not in the dollar totals.`
 }

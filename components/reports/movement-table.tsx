@@ -25,10 +25,10 @@ import {
 import { formatDollars, formatUnits } from '@/lib/inventory-value'
 import {
   MOVEMENT_COLUMNS,
-  type Difference,
   type MovementPeriod,
   type MovementView,
 } from '@/lib/movement-view'
+import { movementFailures, movementNotes } from '@/lib/report-notes'
 import type { MovementRow } from '@/lib/reports'
 import { cn } from '@/lib/utils'
 
@@ -48,20 +48,7 @@ export default function MovementTable({ view, runAt }: {
       </p>
 
       {hasFailures ? (
-        <FailureBox>
-          <p className="font-semibold">
-            This report does not balance, so do not rely on the numbers in red. Each difference is
-            Closing minus what the formula gives.
-          </p>
-          {periods.map((period) => (period.failedItems.length > 0 || period.failedTotals) && (
-            <p key={period.key}>
-              {`${period.name}: ${[
-                ...period.failedItems.map((item) => `${item.sku} (${describeDifference(item)})`),
-                ...(period.failedTotals ? [`totals row (${describeDifference(period.failedTotals)})`] : []),
-              ].join(', ')}`}
-            </p>
-          ))}
-        </FailureBox>
+        <FailureBox lines={movementFailures(view)} />
       ) : (
         <p className="text-sm text-green-700">Every item that could be checked balances.</p>
       )}
@@ -151,39 +138,13 @@ function MovementCells({ amounts: { units, dollars }, isExcluded, periodIndex }:
   )
 }
 
-// Example: "units +5, dollars -$12.00"
-function describeDifference({ units, dollars }: Difference): string {
-  return [
-    ...(units !== null ? [`units ${formatUnits(units, true)}`] : []),
-    ...(dollars !== null ? [`dollars ${formatDollars(dollars, true)}`] : []),
-  ].join(', ')
-}
-
-// "1 item", "2 items"
-const countItems = (count: number) => `${count} ${count === 1 ? 'item' : 'items'}`
-// " (ABC-001, ABC-002)", or nothing without SKUs
-const listSkus = (skus: string[]) => (skus.length > 0 ? ` (${skus.join(', ')})` : '')
-
 function PeriodNotes({ period }: { period: MovementPeriod }) {
-  const { name, noCostItems, noCostSkus, excludedItems, excludedSkus, firstCostSkus, explainedDifference } = period
+  const { lines, warning } = movementNotes(period)
   return (
     <div className="space-y-1">
-      <p className="font-medium text-slate-800">{name}</p>
-      <p>
-        {`${countItems(noCostItems)} left out of at least one dollar total, because of no cost${listSkus(noCostSkus)}.`}
-      </p>
-      <p>
-        {`${countItems(excludedItems)} with stock or activity excluded from all dollar totals${listSkus(excludedSkus)}.`}
-      </p>
-      <p>
-        {`${countItems(firstCostSkus.length)} with dollars not checked, because the first cost came during the period${listSkus(firstCostSkus)}.`}
-        {firstCostSkus.length > 0 && ' The dollars from before that cost are not known.'}
-      </p>
-      {explainedDifference !== null && (
-        <p className="text-amber-700">
-          {`The dollar totals do not add up, because the items with no cost are missing from some of them. Closing differs from the formula by ${formatDollars(explainedDifference, true)}.`}
-        </p>
-      )}
+      <p className="font-medium text-slate-800">{period.name}</p>
+      {lines.map((line, i) => <p key={i}>{line}</p>)}
+      {warning !== null && <p className="text-amber-700">{warning}</p>}
     </div>
   )
 }

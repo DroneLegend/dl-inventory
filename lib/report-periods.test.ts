@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from 'vitest'
 import {
+  buildExportHref,
   buildPeriods,
   buildReportsHref,
   defaultChoices,
@@ -272,6 +273,13 @@ describe('view', () => {
       '/reports?view=value&mode=periods&type=month&compare=previous&count=2&period=2026-12'
     )
     expect(buildReportsHref({ ...choices, view: 'movement' })).toContain('view=movement&mode=periods')
+  })
+
+  it('has the same values in the address of an export', () => {
+    const { choices } = parse({ mode: 'dates', date: ['2026-05-04', '2026-06-04'] })
+    expect(buildExportHref(choices, 'csv')).toBe(
+      '/reports/export?view=value&mode=dates&date=2026-05-04&date=2026-06-04&format=csv'
+    )
   })
 })
 

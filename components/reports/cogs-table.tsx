@@ -23,9 +23,10 @@ import {
   WideCell,
   WideHeading,
 } from '@/components/reports/table-parts'
-import type { CogsPeriod, CogsView, ItemCell, LineCell, SectionKey } from '@/lib/cogs-view'
+import type { CogsView, ItemCell, LineCell, SectionKey } from '@/lib/cogs-view'
 import { formatUnitCost } from '@/lib/costs'
 import { formatDollars, formatUnits } from '@/lib/inventory-value'
+import { cogsFailures, cogsLeftOutNotes, SEPARATE_SECTIONS_NOTE, unclassifiedNote } from '@/lib/report-notes'
 import { cn } from '@/lib/utils'
 
 // Adjustments and cost changes can go either way, so they show a plus or minus sign
@@ -37,7 +38,8 @@ export default function CogsTable({ view, runAt }: {
   view: CogsView
   runAt: string // for example "Dec 24, 2026, 3:15 PM"
 }) {
-  const { periods, sections, hasFailures, hasUnclassified } = view
+  const { periods, sections, hasFailures } = view
+  const unclassified = unclassifiedNote(view)
   const periodKeys = periods.map((period) => period.key)
 
   return (
@@ -45,18 +47,7 @@ export default function CogsTable({ view, runAt }: {
       <ReportTitle title="COGS by report line" runAt={runAt} />
 
       {hasFailures ? (
-        <FailureBox>
-          <p className="font-semibold">
-            This report does not match the Movement view. Do not rely on the numbers of these items.
-          </p>
-          {periods.map((period) => (
-            <Fragment key={period.key}>
-              {period.failures.map(({ key, name, skus }) => (
-                <p key={key}>{`${period.name}, ${name}: ${skus.join(', ')}`}</p>
-              ))}
-            </Fragment>
-          ))}
-        </FailureBox>
+        <FailureBox lines={cogsFailures(view)} />
       ) : (
         <p className="text-sm text-green-700">
           The shipments, adjustments and cost changes that could be checked match the Movement view.
@@ -125,14 +116,14 @@ export default function CogsTable({ view, runAt }: {
       </OpenLinesProvider>
 
       <div className="space-y-3 text-sm text-slate-600">
-        <p>The three sections are separate. No combined total is shown.</p>
-        {hasUnclassified && (
-          <p className="text-amber-700">
-            Unclassified entries have no kit type or reason, and can be corrected on the Transactions page.
-          </p>
-        )}
-        {periods.map((period) => period.leftOut.length > 0 && (
-          <LeftOutNotes key={period.key} period={period} />
+        <p>{SEPARATE_SECTIONS_NOTE}</p>
+        {unclassified !== null && <p className="text-amber-700">{unclassified}</p>}
+        {/* What the totals of each period leave out, by section */}
+        {cogsLeftOutNotes(view).map(({ key, heading, lines }) => (
+          <div key={key} className="space-y-1">
+            <p className="font-medium text-slate-800">{heading}</p>
+            {lines.map((line, i) => <p key={i}>{line}</p>)}
+          </div>
         ))}
       </div>
     </section>
@@ -203,22 +194,5 @@ function Dollars({ amount, isExcluded, section }: {
   return (
     <Amount amount={amount} isExcluded={isExcluded}
             format={(dollars) => formatDollars(dollars, showsSign(section))} />
-  )
-}
-
-// What the totals of one period leave out, by section
-function LeftOutNotes({ period }: { period: CogsPeriod }) {
-  return (
-    <div className="space-y-1">
-      <p className="font-medium text-slate-800">{`${period.name}: these items are not in the dollar totals`}</p>
-      {period.leftOut.map(({ key, name, noCostSkus, excludedSkus }) => (
-        <p key={key}>
-          {`${name}: ${[
-            ...(noCostSkus.length > 0 ? [`No cost: ${noCostSkus.join(', ')}.`] : []),
-            ...(excludedSkus.length > 0 ? [`Excluded: ${excludedSkus.join(', ')}.`] : []),
-          ].join(' ')}`}
-        </p>
-      ))}
-    </div>
   )
 }

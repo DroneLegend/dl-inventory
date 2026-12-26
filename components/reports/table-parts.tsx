@@ -43,11 +43,12 @@ export function ReportTitle({ title, runAt }: { title: string; runAt: string }) 
   )
 }
 
-// Numbers that do not add up must never go unnoticed
-export function FailureBox({ children }: { children: React.ReactNode }) {
+// Numbers that do not add up must never go unnoticed. The first line is the
+// message, and the others say where the problem is (see lib/report-notes.ts).
+export function FailureBox({ lines }: { lines: string[] }) {
   return (
     <div role="alert" className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 space-y-1 text-sm text-red-700">
-      {children}
+      {lines.map((line, i) => <p key={i} className={i === 0 ? 'font-semibold' : undefined}>{line}</p>)}
     </div>
   )
 }

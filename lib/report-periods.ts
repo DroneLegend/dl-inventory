@@ -394,6 +394,17 @@ function tooEarly(): string {
 // Build the page address for a set of choices. Every choice is written out, also
 // when it is the default, so a bookmark still means the same next month.
 export function buildReportsHref(choices: ReportChoices): string {
+  return `/reports?${choicesToQuery(choices).toString()}`
+}
+
+// The address that downloads the same report as a file
+export function buildExportHref(choices: ReportChoices, format: 'xlsx' | 'csv'): string {
+  const params = choicesToQuery(choices)
+  params.set('format', format)
+  return `/reports/export?${params.toString()}`
+}
+
+function choicesToQuery(choices: ReportChoices): URLSearchParams {
   const params = new URLSearchParams()
   const values: Record<Key, string[]> = {
     view: [choices.view],
@@ -407,7 +418,7 @@ export function buildReportsHref(choices: ReportChoices): string {
   for (const key of keysFor(choices)) {
     for (const value of values[key]) params.append(key, value)
   }
-  return `/reports?${params.toString()}`
+  return params
 }
 
 // ---- Names -------------------------------------------------------------------
