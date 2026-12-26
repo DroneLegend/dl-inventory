@@ -3,18 +3,20 @@
 // -----------------------------------------------------------------------------
 // Period Picker
 // -----------------------------------------------------------------------------
-// The form that chooses the periods or dates of a report, its filters and its
-// groups. Nothing is calculated
+// The form that chooses the periods or dates of a report, its filters, its
+// groups and its columns. Nothing is calculated
 // or checked here. Run changes the page address, and the server then reads the
 // address, checks it and builds the report.
 // -----------------------------------------------------------------------------
 
 import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
+import ColumnPicker from '@/components/reports/column-picker'
 import FilterPicker from '@/components/reports/filter-picker'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { defaultColumns, orderForForm, SHOW_LABELS, type ColumnKey } from '@/lib/report-columns'
 import { NO_FILTERS, type FilterOptions } from '@/lib/report-filters'
 import { GROUPING_LABELS } from '@/lib/report-groups'
 import {
@@ -63,20 +65,31 @@ type Props = {
 // The key rebuilds the form when the address changes, so after the Back button
 // it always matches the report below it
 export default function PeriodPicker(props: Props) {
-  // Kept here, so the filters stay open after Run
-  const [isOpen, setIsOpen] = useState(false)
-  return <PickerForm key={buildReportsHref(props.choices)} {...props} filtersOpen={isOpen} onFiltersOpen={setIsOpen} />
+  // Kept here, so an open section stays open after Run
+  const [open, setOpen] = useState({ filters: false, columns: false })
+  return (
+    <PickerForm
+      // Not the sorting: a click on a column heading must not undo what was
+      // chosen in the form and not run yet
+      key={buildReportsHref({ ...props.choices, sort: null })} {...props}
+      open={open} onOpen={(sections) => setOpen((current) => ({ ...current, ...sections }))}
+    />
+  )
 }
 
-function PickerForm({ choices, today, options, filtersOpen, onFiltersOpen }: Props & {
-  filtersOpen: boolean
-  onFiltersOpen: (isOpen: boolean) => void
+type OpenSections = { filters: boolean; columns: boolean }
+
+function PickerForm({ choices, today, options, open, onOpen }: Props & {
+  open: OpenSections
+  onOpen: (sections: Partial<OpenSections>) => void
 }) {
   const router = useRouter()
   // True while the server is building the report
   const [isPending, startTransition] = useTransition()
   // What is chosen in the form. Nothing happens until Run is pressed.
   const [draft, setDraft] = useState(choices)
+  // The order of all columns in the form, also of those that are not chosen
+  const [columnOrder, setColumnOrder] = useState<ColumnKey[]>(() => orderForForm(choices.view, choices.columns))
 
   // Update some choices and keep the others
   function change(fields: Partial<ReportChoices>) {
@@ -91,13 +104,20 @@ function PickerForm({ choices, today, options, filtersOpen, onFiltersOpen }: Pro
     })
   }
 
+  // The address of what is chosen in the form. The sorting is not part of the
+  // form, so it is the one of the report on the screen.
+  const hrefOf = (chosen: ReportChoices) =>
+    buildReportsHref({ ...chosen, sort: chosen.view === choices.view ? choices.sort : null })
+
   const isChoosing = draft.compare === 'choose'
+  const periodCount =
+    draft.mode === 'dates' ? draft.dates.length : isChoosing ? draft.periods.length : Number(draft.count)
 
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault()
-        goTo(buildReportsHref(draft))
+        goTo(hrefOf(draft))
       }}
       className="rounded-xl border border-slate-200 bg-white p-4 space-y-4"
     >
@@ -105,7 +125,11 @@ function PickerForm({ choices, today, options, filtersOpen, onFiltersOpen }: Pro
         <SelectField
           id="report-view" label="View" value={draft.view} labels={VIEW_NAMES}
           // The periods stay as they are, so the same ones can be seen both ways
-          onChange={(view) => change(view === 'value' ? { view } : { view, mode: 'periods' })}
+          onChange={(view) => {
+            // Each view has its own columns
+            change({ view, columns: null, ...(view === 'value' ? {} : { mode: 'periods' }) })
+            setColumnOrder(defaultColumns(view))
+          }}
         />
         <SelectField
           id="report-mode" label="Mode" value={draft.mode}
@@ -169,30 +193,46 @@ function PickerForm({ choices, today, options, filtersOpen, onFiltersOpen }: Pro
         </fieldset>
       )}
 
-      {/* The COGS view has its own lines, so it has no groups and nothing to hide */}
-      {draft.view !== 'cogs' && (
-        <div className="grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <SelectField
-            id="report-group" label="Group by" value={draft.group} labels={GROUPING_LABELS}
-            onChange={(group) => change({ group })}
-          />
-          <label className="flex min-h-8 items-center gap-2 text-sm sm:col-span-1 lg:col-span-3">
-            <input type="checkbox" checked={draft.hideEmpty}
-                   onChange={(e) => change({ hideEmpty: e.target.checked })} />
-            Hide items with zero stock and no activity
-          </label>
-        </div>
-      )}
+      <div className="grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <SelectField
+          id="report-show" label="Show" value={draft.show} labels={SHOW_LABELS}
+          onChange={(show) => change({ show })}
+        />
+        {/* The COGS view has its own lines, so it has no groups and nothing to hide */}
+        {draft.view !== 'cogs' && (
+          <>
+            <SelectField
+              id="report-group" label="Group by" value={draft.group} labels={GROUPING_LABELS}
+              onChange={(group) => change({ group })}
+            />
+            <label className="flex min-h-8 items-center gap-2 text-sm sm:col-span-2">
+              <input type="checkbox" checked={draft.hideEmpty}
+                     onChange={(e) => change({ hideEmpty: e.target.checked })} />
+              Hide items with zero stock and no activity
+            </label>
+          </>
+        )}
+      </div>
 
       <FilterPicker
         filters={draft.filters} options={options} isPending={isPending}
-        isOpen={filtersOpen} onOpenChange={onFiltersOpen}
+        isOpen={open.filters} onOpenChange={(filters) => onOpen({ filters })}
         onChange={(filters) => change({ filters })}
         // Keeps everything else, and shows the report without filters right away
         onClear={() => {
           const cleared = { ...draft, filters: NO_FILTERS }
           setDraft(cleared)
-          goTo(buildReportsHref(cleared))
+          goTo(hrefOf(cleared))
+        }}
+      />
+
+      <ColumnPicker
+        view={draft.view} show={draft.show} periodCount={periodCount}
+        order={columnOrder} chosen={draft.columns}
+        isOpen={open.columns} onOpenChange={(columns) => onOpen({ columns })}
+        onChange={(order, columns) => {
+          setColumnOrder(order)
+          change({ columns })
         }}
       />
 
@@ -203,6 +243,7 @@ function PickerForm({ choices, today, options, filtersOpen, onFiltersOpen }: Pro
           onClick={() => {
             // Reset the form as well, in case something was changed but not run
             setDraft(defaultChoices(today))
+            setColumnOrder(defaultColumns('value'))
             goTo('/reports')
           }}
         >

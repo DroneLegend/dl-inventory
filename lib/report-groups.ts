@@ -121,9 +121,9 @@ export function groupValueRows(columns: ValueColumn[], view: ValueView, plan: Gr
       units: change!.change.units,
       dollars: (sumCents([cells[cells.length - 1].dollars]) - sumCents([cells[0].dollars])) / 100,
     }))
-    problems.push(...compare('Change', changes, {
-      units: view.totalChange.units, dollars: view.totalChange.value ?? 0,
-    }))
+    // The total row may say "No cost", so take the known dollars here as well
+    const known = calculateChange(columns[0].totals, columns[columns.length - 1].totals)
+    problems.push(...compare('Change', changes, { units: known.units, dollars: known.value ?? 0 }))
   }
   return { groups, problems }
 }

@@ -135,3 +135,15 @@ describe('row range', () => {
     expect(getPageRange(5, 0)).toEqual({ page: 1, lastPage: 1, start: 0, end: -1 })
   })
 })
+
+describe('report line and received types', () => {
+  it('reads and writes both', () => {
+    const filters = { ...EMPTY_FILTERS, type: 'received' as const, line: 'STEM & more, 50%' }
+    const url = new URL(buildTransactionsHref(filters), 'https://example.com')
+    expect(parseTransactionSearch(Object.fromEntries(url.searchParams))).toEqual({ filters, page: 1, errors: [] })
+  })
+  it('has no report line without one in the address', () => {
+    expect(parseTransactionSearch({ line: '  ' }).filters.line).toBeUndefined()
+    expect(buildTransactionsHref({ ...EMPTY_FILTERS, line: undefined })).toBe('/transactions')
+  })
+})

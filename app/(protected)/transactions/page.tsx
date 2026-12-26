@@ -15,8 +15,13 @@ import { createClient } from '@/lib/supabase/server'
 import {
   getPageRange,
   noteSearchPattern,
+  listReportLines,
   parseTransactionSearch,
+  RECEIVED,
+  RECEIVED_TYPES,
+  reportLineCondition,
   type RawSearchParams,
+  type ReportLineLists,
   type TransactionFilters,
 } from '@/lib/transaction-search'
 import TransactionLog, {
@@ -52,17 +57,18 @@ async function loadItems(supabase: Supabase): Promise<ItemOption[] | null> {
 }
 
 // Every reason and kit type for the edit form, including retired ones, because
-// an old transaction may still use one. Returns null if they could not be loaded.
-async function loadEditOptions(supabase: Supabase): Promise<EditOptions | null> {
+// an old transaction may still use one. Their report lines are for the search.
+// Returns null if they could not be loaded.
+async function loadEditOptions(supabase: Supabase): Promise<(EditOptions & ReportLineLists) | null> {
   const [reasons, kitTypes] = await Promise.all([
     supabase
       .from('transaction_reasons')
-      .select('id, name, applies_to, needs_kit_type, is_active')
+      .select('id, name, applies_to, needs_kit_type, is_active, report_line')
       .order('sort_order')
       .order('name'),
     supabase
       .from('kit_types')
-      .select('id, name, is_active')
+      .select('id, name, is_active, report_line')
       .order('sort_order')
       .order('name'),
   ])
@@ -74,11 +80,13 @@ async function loadEditOptions(supabase: Supabase): Promise<EditOptions | null> 
   return { reasons: reasons.data ?? [], kitTypes: kitTypes.data ?? [] }
 }
 
-// Load one page of matching transactions and the exact total.
-// Returns null if the database request failed.
+// Load one page of matching transactions, the exact number of matches and their
+// total units. Returns null if the search failed. Only the total units are null
+// if just those could not be loaded.
 async function searchTransactions(
   supabase: Supabase,
   filters: TransactionFilters,
+  lineCondition: string | null, // see reportLineCondition(); null = every line
   requestedPage: number
 ): Promise<SearchResults | null> {
   // Start a query with every filter applied. All of them must match (AND).
@@ -90,7 +98,9 @@ async function searchTransactions(
     if (filters.from) query = query.gte('transaction_date', filters.from)
     if (filters.to) query = query.lte('transaction_date', filters.to)
     if (filters.item) query = query.eq('item_id', filters.item)
-    if (filters.type) query = query.eq('transaction_type', filters.type)
+    if (filters.type === RECEIVED) query = query.in('transaction_type', RECEIVED_TYPES)
+    else if (filters.type) query = query.eq('transaction_type', filters.type)
+    if (lineCondition !== null) query = query.or(lineCondition)
     // "Contains this text", ignoring upper and lower case
     if (filters.note) query = query.regexIMatch('notes', noteSearchPattern(filters.note))
     return query
@@ -105,10 +115,30 @@ async function searchTransactions(
   }
 
   const { page, lastPage, start, end } = getPageRange(requestedPage, count)
-  if (count === 0) return { transactions: [], total: 0, page, lastPage, start }
+  if (count === 0) return { transactions: [], total: 0, totalUnits: 0, page, lastPage, start }
+
+  // Add up the units of every match, not only of this page
+  async function loadTotalUnits(expected: number): Promise<number | null> {
+    try {
+      const rows = await fetchAllRows<{ id: string; quantity: number }>(
+        (afterId) => {
+          let query = matching('id, quantity', false).order('id').limit(PAGE_SIZE)
+          if (afterId) query = query.gt('id', afterId)
+          return query.returns<{ id: string; quantity: number }[]>()
+        },
+        (row) => row.id
+      )
+      // Something was added or changed in between, so the two would not match
+      if (rows.length !== expected) throw new Error(`Expected ${expected} rows, but got ${rows.length}`)
+      return rows.reduce((sum, row) => sum + row.quantity, 0)
+    } catch (error) {
+      console.error('Transaction Log: could not add up the units', error)
+      return null
+    }
+  }
 
   // Fetch this page's rows, joined with item, user, reason and kit type
-  const { data, error } = await matching(
+  const rowsQuery = matching(
     'id, transaction_type, quantity, notes, transaction_date, created_at, item_id, reason_id, kit_type_id, items(sku, name), profiles(full_name, email), transaction_reasons(name), kit_types(name)',
     false
   )
@@ -118,6 +148,7 @@ async function searchTransactions(
     .order('created_at', { ascending: false })
     .order('id', { ascending: false })
     .range(start, end)
+  const [{ data, error }, totalUnits] = await Promise.all([rowsQuery, loadTotalUnits(count)])
   if (error) {
     console.error('Transaction Log: could not load transactions', error)
     return null
@@ -126,7 +157,7 @@ async function searchTransactions(
   // Supabase infers joined tables as arrays, but they're actually single objects
   // (or null) when coming from a foreign key. Cast through unknown to fix this.
   const transactions = (data ?? []) as unknown as Transaction[]
-  return { transactions, total: count, page, lastPage, start }
+  return { transactions, total: count, totalUnits, page, lastPage, start }
 }
 
 export default async function TransactionsPage({
@@ -143,12 +174,26 @@ export default async function TransactionsPage({
   // Create a Supabase client for server-side data fetching
   const supabase = await createClient()
 
-  // Load the lists and the results together. Bad dates skip the search.
-  const [items, editOptions, results] = await Promise.all([
-    loadItems(supabase),
-    loadEditOptions(supabase),
-    errors.length === 0 ? searchTransactions(supabase, filters, page) : null,
-  ])
+  // A report line can only be searched with the lists of reasons and kit types.
+  // Any other search does not wait for them.
+  const editOptionsRequest = loadEditOptions(supabase)
+  async function search(): Promise<SearchResults | null> {
+    if (errors.length > 0) return null // bad dates skip the search
+    let lineCondition: string | null = null
+    if (filters.line) {
+      const lists = await editOptionsRequest
+      if (lists === null) return null
+      lineCondition = reportLineCondition(filters.line, lists)
+      if (lineCondition === null) {
+        errors.push('This report line does not exist. Choose another report line.')
+        return null
+      }
+    }
+    return searchTransactions(supabase, filters, lineCondition, page)
+  }
+
+  // Load the lists and the results together
+  const [items, editOptions, results] = await Promise.all([loadItems(supabase), editOptionsRequest, search()])
 
   // Collect everything that went wrong, so it is never shown as "nothing found"
   const messages = [...errors]
@@ -161,6 +206,9 @@ export default async function TransactionsPage({
   if (errors.length === 0 && results === null) {
     messages.push('The transactions could not be loaded. Reload the page to try again.')
   }
+  if (results !== null && results.totalUnits === null) {
+    messages.push('The total units could not be loaded. Reload the page to try again.')
+  }
 
   return (
     <div className="space-y-6">
@@ -169,7 +217,7 @@ export default async function TransactionsPage({
       <div>
         <h2 className="text-2xl font-bold text-slate-800">Transaction Log</h2>
         <p className="text-slate-500 mt-1">
-          Every inventory transaction, newest first. Search by date, item, type or note.
+          Every inventory transaction, newest first. Search by date, item, type, report line or note.
         </p>
       </div>
 
@@ -178,6 +226,7 @@ export default async function TransactionsPage({
         filters={filters}
         items={items ?? []}
         editOptions={editOptions}
+        reportLines={editOptions === null ? [] : listReportLines(editOptions)}
         messages={messages}
         results={results}
       />

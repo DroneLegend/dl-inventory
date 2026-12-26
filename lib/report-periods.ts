@@ -28,6 +28,11 @@
 //   status    all (default), active or inactive
 //   empty     the name of a list filter above in which nothing is selected. It
 //             always gives an error message.
+// The table. Without them, it has every column and is sorted by SKU:
+//   show      both (default), units or dollars
+//   column    a column of the view (see lib/report-columns.ts). Repeated for each
+//             one, in order. "none" always gives an error message.
+//   sort      a column and a direction (see lib/report-sort.ts)
 // Not for the COGS view:
 //   group     item (default), line or source
 //   hide      yes or no (default): hide items with zero stock and no activity
@@ -36,6 +41,14 @@
 // -----------------------------------------------------------------------------
 
 import { formatDateOnly, validateCalendarDate } from './dates'
+import {
+  chosenColumns,
+  isColumn,
+  shownColumns,
+  SHOWS,
+  type ColumnKey,
+  type Show,
+} from './report-columns'
 import {
   FILTER_NAMES,
   LIST_FILTERS,
@@ -46,6 +59,7 @@ import {
   type ReportFilters,
 } from './report-filters'
 import { GROUPINGS, type Grouping } from './report-groups'
+import { parseSort, periodId, sortText, usableSort, type Sort } from './report-sort'
 import { MAX_PERIODS, type Period } from './reports'
 
 export const REPORT_VIEWS = ['value', 'movement', 'cogs'] as const
@@ -77,6 +91,9 @@ export type ReportChoices = {
   filters: ReportFilters
   group: Grouping // not used by the COGS view
   hideEmpty: boolean // not used by the COGS view
+  show: Show
+  columns: ColumnKey[] | null // in order; null for the default columns of the view
+  sort: Sort | null // null for the default order, by SKU
 }
 
 // What Next.js hands a page: a repeated value (?date=a&date=b) arrives as a list
@@ -97,7 +114,7 @@ function toText(date: Date): string {
   return date.toISOString().slice(0, 10)
 }
 
-function addDays(date: string, days: number): string {
+export function addDays(date: string, days: number): string {
   const result = toDate(date)
   result.setUTCDate(result.getUTCDate() + days)
   return toText(result)
@@ -258,6 +275,9 @@ export function defaultChoices(today: string): ReportChoices {
     filters: NO_FILTERS,
     group: 'item',
     hideEmpty: false,
+    show: 'both',
+    columns: null,
+    sort: null,
   }
 }
 
@@ -280,17 +300,23 @@ const VALUE_NAMES = {
   empty: 'filter with nothing selected',
   group: 'grouping',
   hide: 'setting to hide empty items',
+  show: 'choice of units or dollars',
+  column: 'column',
+  sort: 'sorting',
 } as const
 type Key = keyof typeof VALUE_NAMES
 
 // The address values that a set of choices uses
 function keysFor({ view, mode, compare }: Pick<ReportChoices, 'view' | 'mode' | 'compare'>): Key[] {
   const filters: Key[] = [...LIST_FILTERS, 'status', 'empty']
-  const rest: Key[] = view === 'cogs' ? filters : [...filters, 'group', 'hide']
+  const table: Key[] = ['show', 'column', 'sort']
+  const rest: Key[] = [...filters, ...(view === 'cogs' ? [] : ['group', 'hide'] as const), ...table]
   if (mode === 'dates') return ['view', 'mode', 'date', ...rest]
   if (compare === 'choose') return ['view', 'mode', 'type', 'compare', 'period', ...rest]
   return ['view', 'mode', 'type', 'compare', 'count', 'period', ...rest]
 }
+
+const NO_COLUMNS = 'Choose at least one column.'
 
 // Read the address. `periods` and `dates` are ready for lib/reports.ts, oldest
 // first, and only the one that matches the mode is filled. Both are empty when
@@ -307,6 +333,17 @@ export function parseReportSearch(params: RawSearchParams, today: string): {
     errors.length > 0
       ? { choices, periods: [], dates: [], errors }
       : { choices, periods, dates, errors }
+
+  // The end, once the periods or dates are known: is there a column left to show,
+  // and is the sorted one among them?
+  function finish(periods: Period[], dates: string[]) {
+    if (errors.length > 0) return result([], [])
+    const ids = choices.mode === 'dates' ? dates : periods.map(periodId)
+    const columns = shownColumns(choices.view, choices.columns, choices.show, ids.length)
+    if (columns.length === 0) errors.push(NO_COLUMNS)
+    choices.sort = usableSort(choices.view, choices.sort, columns, ids)
+    return result(periods, dates)
+  }
 
   // Every value given for a key, or null if it is not in the address at all
   function readAll(key: Key): string[] | null {
@@ -377,7 +414,30 @@ export function parseReportSearch(params: RawSearchParams, today: string): {
   choices.group = readOption('group', GROUPINGS, choices.group)
   choices.hideEmpty = readOption('hide', ['yes', 'no'], 'no') === 'yes'
   choices.filters = readFilters()
+  choices.show = readOption('show', SHOWS, choices.show)
   if (isUnclear) return result([], [])
+  // These depend on the view
+  choices.columns = readColumns()
+  choices.sort = readSort()
+
+  function readColumns(): ColumnKey[] | null {
+    const values = readAll('column')
+    if (values === null) return null
+    if (values.length === 1 && values[0] === 'none') return []
+    const known = values.filter((value): value is ColumnKey => isColumn(choices.view, value))
+    if (known.length < values.length) errors.push(`The page address has an unknown ${VALUE_NAMES.column}.`)
+    if (new Set(known).size < known.length) errors.push(`The page address has the same ${VALUE_NAMES.column} more than once.`)
+    return chosenColumns(choices.view, Array.from(new Set(known)))
+  }
+
+  function readSort(): Sort | null {
+    const values = readAll('sort')
+    if (values === null) return null
+    const sort = parseSort(choices.view, values[0] ?? '')
+    if (values.length > 1) errors.push(`The page address has more than one ${VALUE_NAMES.sort}.`)
+    else if (sort === null) errors.push(`The page address has an unknown ${VALUE_NAMES.sort}.`)
+    return sort
+  }
 
   // A value that these choices do not use would otherwise be ignored silently
   const used = keysFor(choices)
@@ -401,7 +461,7 @@ export function parseReportSearch(params: RawSearchParams, today: string): {
       else if (seen.has(date)) errors.push(`Date ${i + 1}: ${formatDateOnly(date)} is chosen more than once.`)
       else seen.add(date)
     })
-    return result([], Array.from(seen).sort())
+    return finish([], Array.from(seen).sort())
   }
 
   // ---- Periods ----
@@ -457,7 +517,7 @@ export function parseReportSearch(params: RawSearchParams, today: string): {
 
   // Oldest first. Values are those at the end of a period, so the end decides.
   const sortKey = (period: Period) => `${lastDay(period)} ${period.start}`
-  return result(periods.sort((a, b) => (sortKey(a) < sortKey(b) ? -1 : 1)), [])
+  return finish(periods.sort((a, b) => (sortKey(a) < sortKey(b) ? -1 : 1)), [])
 }
 
 function tooEarly(): string {
@@ -466,7 +526,7 @@ function tooEarly(): string {
 
 // Build the page address for a set of choices. Every choice is written out, also
 // when it is the default, so a bookmark still means the same next month. Only
-// filters, grouping and hiding are left out when they are not used.
+// filters, grouping, hiding, columns and sorting are left out when they are not used.
 export function buildReportsHref(choices: ReportChoices): string {
   return `/reports?${choicesToQuery(choices).toString()}`
 }
@@ -497,6 +557,9 @@ function choicesToQuery(choices: ReportChoices): URLSearchParams {
     empty: LIST_FILTERS.filter((key) => filters[key]?.length === 0),
     group: choices.group === 'item' ? [] : [choices.group],
     hide: choices.hideEmpty ? ['yes'] : [],
+    show: choices.show === 'both' ? [] : [choices.show],
+    column: choices.columns === null ? [] : choices.columns.length === 0 ? ['none'] : choices.columns,
+    sort: choices.sort === null ? [] : [sortText(choices.sort)],
   }
   for (const key of keysFor(choices)) {
     for (const value of values[key]) params.append(key, value)

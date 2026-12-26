@@ -24,7 +24,8 @@ import { reasonLabel } from '@/lib/reasons'
 import {
   buildTransactionsHref,
   EMPTY_FILTERS,
-  TRANSACTION_TYPES,
+  RECEIVED,
+  TYPE_FILTERS,
   type TransactionFilters,
 } from '@/lib/transaction-search'
 import type { EditKitType, EditReason } from '@/lib/transaction-edit'
@@ -63,6 +64,7 @@ export type EditOptions = { reasons: EditReason[]; kitTypes: EditKitType[] }
 export type SearchResults = {
   transactions: Transaction[]
   total: number // exact number of matching transactions on all pages
+  totalUnits: number | null // of all of them; null if it could not be loaded
   page: number
   lastPage: number
   start: number // position of this page's first row, counting from 0
@@ -73,6 +75,8 @@ type Props = {
   items: ItemOption[]
   // null when they could not be loaded. Editing is then switched off.
   editOptions: EditOptions | null
+  // Every report line in use, and "Unclassified". Empty if not loaded.
+  reportLines: string[]
   // Problems to show, such as an invalid date or a failed database request
   messages: string[]
   // null when there was no search because of a problem
@@ -113,9 +117,10 @@ function formatDate(isoString: string): string {
 const SELECT_CLASS =
   'h-8 w-full rounded-lg border border-input bg-transparent px-2 text-sm outline-none focus-visible:border-ring'
 
-function SearchForm({ filters, items, isPending, onSearch }: {
+function SearchForm({ filters, items, reportLines, isPending, onSearch }: {
   filters: TransactionFilters
   items: ItemOption[]
+  reportLines: string[]
   isPending: boolean
   onSearch: (filters: TransactionFilters) => void
 }) {
@@ -176,9 +181,26 @@ function SearchForm({ filters, items, isPending, onSearch }: {
           onChange={(e) => change({ type: e.target.value as TransactionFilters['type'] })}
         >
           <option value="">All types</option>
-          {TRANSACTION_TYPES.map((type) => (
-            <option key={type} value={type}>{getTypeBadge(type).label}</option>
+          {TYPE_FILTERS.map((type) => (
+            <option key={type} value={type}>
+              {type === RECEIVED ? 'Received and returned' : getTypeBadge(type).label}
+            </option>
           ))}
+        </select>
+      </div>
+
+      <div className="space-y-1.5">
+        <Label htmlFor="search-line">Report line</Label>
+        <select
+          id="search-line" value={draft.line ?? ''} className={SELECT_CLASS}
+          onChange={(e) => change({ line: e.target.value || undefined })}
+        >
+          <option value="">All report lines</option>
+          {/* Like an unknown item: never claim to be showing everything */}
+          {draft.line && !reportLines.includes(draft.line) && (
+            <option value={draft.line}>Unknown report line</option>
+          )}
+          {reportLines.map((line) => <option key={line} value={line}>{line}</option>)}
         </select>
       </div>
 
@@ -209,7 +231,7 @@ function SearchForm({ filters, items, isPending, onSearch }: {
 
 // ---- Main component ----------------------------------------------------------
 
-export default function TransactionLog({ filters, items, editOptions, messages, results }: Props) {
+export default function TransactionLog({ filters, items, editOptions, reportLines, messages, results }: Props) {
   const router = useRouter()
   // True while the server is loading the next set of rows
   const [isPending, startTransition] = useTransition()
@@ -248,6 +270,7 @@ export default function TransactionLog({ filters, items, editOptions, messages, 
         key={`search-${currentHref}`}
         filters={filters}
         items={items}
+        reportLines={reportLines}
         isPending={isBusy}
         onSearch={(newFilters) => goTo(newFilters)}
       />
@@ -306,7 +329,7 @@ function ResultsTable({
   onSaved: (message: string) => void
   onPage: (page: number) => void
 }) {
-  const { transactions, total, page, lastPage, start } = results
+  const { transactions, total, totalUnits, page, lastPage, start } = results
   const isBusy = isPending || isSaving
   // The transaction being edited. One id, so only one form can be open.
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -319,6 +342,8 @@ function ResultsTable({
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm text-slate-500">
             {`Showing ${(start + 1).toLocaleString('en-US')} to ${(start + transactions.length).toLocaleString('en-US')} of ${total.toLocaleString('en-US')} transaction${total !== 1 ? 's' : ''}`}
+            {/* Stock out counts as negative, like in the Qty column */}
+            {totalUnits !== null && `. Total units: ${totalUnits.toLocaleString('en-US', { signDisplay: 'exceptZero' })}`}
           </span>
           <div className="ml-auto flex gap-2">
             <Button variant="outline" disabled={isBusy || page <= 1} onClick={() => onPage(page - 1)}>

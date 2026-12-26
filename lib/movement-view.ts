@@ -11,7 +11,7 @@
 // There is no database code here, so it can be tested on its own.
 // -----------------------------------------------------------------------------
 
-import { headingFromPeriod, type ColumnHeading } from './inventory-value'
+import { headingFromPeriod, totalDollars, type ColumnHeading, type TotalDollars } from './inventory-value'
 import type { PeriodType } from './report-periods'
 import type { MovementRow, MovementTotals, PeriodReport } from './reports'
 
@@ -58,6 +58,9 @@ export type MovementViewRow = {
 export type MovementView = {
   periods: MovementPeriod[]
   rows: MovementViewRow[]
+  // The dollars of the total row of each period, in the same order. The checks
+  // use the known dollars in MovementPeriod.totals instead.
+  totals: Record<keyof MovementTotals['dollars'], TotalDollars>[]
   hasFailures: boolean
 }
 
@@ -156,6 +159,14 @@ export function buildMovementView(
   return {
     periods,
     rows,
+    totals: periods.map(({ totals }, i) =>
+      Object.fromEntries(MOVEMENT_COLUMNS.map(({ key }) => [
+        key,
+        totalDollars(totals.dollars[key], rows.map(({ cells }) => ({
+          dollars: cells[i].dollars[key], isExcluded: cells[i].isExcluded,
+        }))),
+      ])) as MovementView['totals'][number]
+    ),
     hasFailures: periods.some((p) => p.failedItems.length > 0 || p.failedTotals !== null),
   }
 }

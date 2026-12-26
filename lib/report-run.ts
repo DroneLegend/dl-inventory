@@ -11,6 +11,7 @@ import { buildReport } from '@/lib/report-build'
 import { loadReportData } from '@/lib/report-data'
 import type { FinishedReport } from '@/lib/report-export'
 import { buildFilterOptions, type FilterOptions } from '@/lib/report-filters'
+import type { ReportLinks } from '@/lib/report-links'
 import { parseReportSearch, type RawSearchParams, type ReportChoices } from '@/lib/report-periods'
 
 export type ReportRun = {
@@ -18,7 +19,7 @@ export type ReportRun = {
   today: string
   options: FilterOptions | null // what the filters offer; null if it could not be loaded
 } & (
-  | { report: FinishedReport; runAt: string; problem: null }
+  | { report: FinishedReport; links: ReportLinks; runAt: string; problem: null }
   // invalid   the choices in the address are not valid, or no item matches
   // failed    the data could not be loaded
   | { report: null; problem: { type: 'invalid' | 'failed'; messages: string[] } }
@@ -43,5 +44,5 @@ export async function runReport(params: RawSearchParams): Promise<ReportRun> {
   const runAt = formatTimestamp(new Date().toISOString())
   const built = buildReport({ data, options, choices, periods, dates, today })
   if (built.error !== null) return { ...refuse('invalid', [built.error]), choices: built.choices }
-  return { choices: built.choices, today, options, report: built.report, runAt, problem: null }
+  return { choices: built.choices, today, options, report: built.report, links: built.links, runAt, problem: null }
 }

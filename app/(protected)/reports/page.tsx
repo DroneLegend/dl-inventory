@@ -13,28 +13,44 @@ import ExportLinks from '@/components/reports/export-links'
 import InventoryValueTable from '@/components/reports/inventory-value-table'
 import MovementTable from '@/components/reports/movement-table'
 import PeriodPicker from '@/components/reports/period-picker'
+import type { SortLink } from '@/components/reports/table-parts'
 import { requireActiveAdmin } from '@/lib/auth'
+import { layoutOf } from '@/lib/report-columns'
 import type { FinishedReport } from '@/lib/report-export'
+import type { ReportLinks } from '@/lib/report-links'
 import { buildExportHref, buildReportsHref, type RawSearchParams, type ReportChoices } from '@/lib/report-periods'
 import { runReport } from '@/lib/report-run'
+import { directionOf, nextSort } from '@/lib/report-sort'
 
 export const metadata = {
   title: 'Reports — DL Inventory',
 }
 
 // The table of the chosen view
-function ReportTable({ report, choices, runAt }: {
+function ReportTable({ report, links, choices, runAt }: {
   report: FinishedReport
+  links: ReportLinks
   choices: ReportChoices
   runAt: string
 }) {
+  const layout = layoutOf(report.kind, report.layout, report.ranges.length)
+  // A click on a heading keeps every choice in the address except the sorting
+  const sortLink: SortLink = (key, periodIndex) => {
+    const period = periodIndex === null ? null : layout.periodIds[periodIndex]
+    return {
+      href: buildReportsHref({ ...choices, sort: nextSort(choices.view, choices.sort, key, period) }),
+      direction: directionOf(choices.sort, key, period),
+    }
+  }
+  const shared = { layout, links, sortLink, runAt }
+
   switch (report.kind) {
     case 'value': return (
-      <InventoryValueTable columns={report.columns} view={report.view} grouped={report.grouped} runAt={runAt} />
+      <InventoryValueTable columns={report.columns} view={report.view} grouped={report.grouped} {...shared} />
     )
-    case 'movement': return <MovementTable view={report.view} grouped={report.grouped} runAt={runAt} />
-    // The key closes every line when the address changes
-    case 'cogs': return <CogsTable key={buildReportsHref(choices)} view={report.view} runAt={runAt} />
+    case 'movement': return <MovementTable view={report.view} grouped={report.grouped} {...shared} />
+    // The key closes every line when the address changes, but not for sorting
+    case 'cogs': return <CogsTable key={buildReportsHref({ ...choices, sort: null })} view={report.view} {...shared} />
   }
 }
 
@@ -75,7 +91,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: RawS
               {run.report.notice}
             </p>
           )}
-          <ReportTable report={run.report} choices={choices} runAt={run.runAt} />
+          <ReportTable report={run.report} links={run.links} choices={choices} runAt={run.runAt} />
           {run.report.kind !== 'cogs' && run.report.hiddenNote !== undefined && (
             <p className="text-sm text-slate-600">{run.report.hiddenNote}</p>
           )}

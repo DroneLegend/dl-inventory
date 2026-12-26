@@ -9,7 +9,10 @@
 //   Excluded   the item is left out of inventory value
 // -----------------------------------------------------------------------------
 
+import { Fragment } from 'react'
+import SortButton from '@/components/reports/sort-button'
 import { formatUnits, type ColumnHeading } from '@/lib/inventory-value'
+import type { SortDirection, SortKey } from '@/lib/report-sort'
 import { cn } from '@/lib/utils'
 
 // SKU and name stay in view while the table scrolls sideways. The name starts
@@ -69,43 +72,56 @@ export function TableBox({ label, children }: { label: string; children: React.R
 
 // ---- Headings ----------------------------------------------------------------
 
-export function ItemHeadings() {
+// Where a click on a heading goes, and how that column is sorted now.
+// `periodIndex` is null for a column that is there once.
+export type SortLink = (key: SortKey, periodIndex: number | null) => { href: string; direction: SortDirection | null }
+
+const ariaSort = (direction: SortDirection | null) =>
+  direction === null ? undefined : direction === 'asc' ? 'ascending' as const : 'descending' as const
+
+export function ItemHeadings({ sortLink }: { sortLink: SortLink }) {
+  const sku = sortLink('sku', null)
+  const name = sortLink('name', null)
   return (
     <>
-      <th rowSpan={2} scope="col" className={cn(SKU_CELL, HEAD_TEXT, 'bg-slate-50 border-b border-slate-200 align-bottom')}>
-        <div className={cn(SKU_BOX, 'py-2')}>SKU</div>
+      <th rowSpan={2} scope="col" aria-sort={ariaSort(sku.direction)} className={cn(SKU_CELL, HEAD_TEXT, 'bg-slate-50 border-b border-slate-200 align-bottom')}>
+        <div className={cn(SKU_BOX, 'py-2')}><SortButton label="SKU" period={null} {...sku} /></div>
       </th>
-      <th rowSpan={2} scope="col" className={cn(NAME_CELL, HEAD_TEXT, 'bg-slate-50 border-b align-bottom')}>
-        <div className={cn(NAME_BOX, 'py-2')}>Name</div>
+      <th rowSpan={2} scope="col" aria-sort={ariaSort(name.direction)} className={cn(NAME_CELL, HEAD_TEXT, 'bg-slate-50 border-b align-bottom')}>
+        <div className={cn(NAME_BOX, 'py-2')}><SortButton label="Name" period={null} {...name} /></div>
       </th>
     </>
   )
 }
 
 // The same two headings one row lower, with a wide heading above them
-export function ItemSubHeadings() {
+export function ItemSubHeadings({ sortLink }: { sortLink: SortLink }) {
+  const sku = sortLink('sku', null)
+  const name = sortLink('name', null)
   return (
     <>
-      <th scope="col" className={cn(SKU_CELL, HEAD_TEXT, 'bg-slate-50 border-b border-slate-200')}>
-        <div className={cn(SKU_BOX, 'py-2')}>SKU</div>
+      <th scope="col" aria-sort={ariaSort(sku.direction)} className={cn(SKU_CELL, HEAD_TEXT, 'bg-slate-50 border-b border-slate-200')}>
+        <div className={cn(SKU_BOX, 'py-2')}><SortButton label="SKU" period={null} {...sku} /></div>
       </th>
-      <th scope="col" className={cn(NAME_CELL, HEAD_TEXT, 'bg-slate-50 border-b')}>
-        <div className={cn(NAME_BOX, 'py-2')}>Name</div>
+      <th scope="col" aria-sort={ariaSort(name.direction)} className={cn(NAME_CELL, HEAD_TEXT, 'bg-slate-50 border-b')}>
+        <div className={cn(NAME_BOX, 'py-2')}><SortButton label="Name" period={null} {...name} /></div>
       </th>
     </>
   )
 }
 
-export function WideHeading({ children }: { children: React.ReactNode }) {
+export function LineHeading({ sortLink }: { sortLink: SortLink }) {
+  const line = sortLink('line', null)
   return (
-    <th colSpan={2} scope="col" className={cn(WIDE_CELL, HEAD_TEXT, 'bg-slate-50')}>
-      <div className={cn(WIDE_BOX, 'pt-2')}>{children}</div>
+    <th colSpan={2} scope="col" aria-sort={ariaSort(line.direction)} className={cn(WIDE_CELL, HEAD_TEXT, 'bg-slate-50')}>
+      <div className={cn(WIDE_BOX, 'pt-2')}><SortButton label="Report line" period={null} {...line} /></div>
     </th>
   )
 }
 
 // The name and dates of each period or date, above its own `span` columns
 export function ColumnHeadings({ columns, span }: { columns: ColumnHeading[]; span: number }) {
+  if (span === 0) return null // only the change columns are shown
   return (
     <>
       {columns.map((column, i) => (
@@ -121,11 +137,37 @@ export function ColumnHeadings({ columns, span }: { columns: ColumnHeading[]; sp
   )
 }
 
-export function SubHeading({ className, children }: { className: string; children: React.ReactNode }) {
+export function SubHeading({ label, period, className, href, direction }: {
+  label: string
+  period: string | null // its name, for a column that is repeated for each period
+  className: string
+} & ReturnType<SortLink>) {
   return (
-    <th scope="col" className={cn(HEAD_TEXT, 'border-b border-b-slate-200 px-3 py-2 text-right whitespace-nowrap', className)}>
-      {children}
+    <th scope="col" aria-sort={ariaSort(direction)}
+        className={cn(HEAD_TEXT, 'border-b border-b-slate-200 px-3 py-2 text-right whitespace-nowrap', className)}>
+      <SortButton label={label} period={period} href={href} direction={direction} />
     </th>
+  )
+}
+
+// The headings of the columns that are repeated for each period or date
+export function PeriodSubHeadings<Key extends SortKey>({ periods, keys, labelOf, sortLink }: {
+  periods: ColumnHeading[]
+  keys: Key[]
+  labelOf: (key: Key) => string
+  sortLink: SortLink
+}) {
+  return (
+    <>
+      {periods.map((period, i) => (
+        <Fragment key={period.key}>
+          {keys.map((key, j) => (
+            <SubHeading key={key} label={labelOf(key)} period={period.name} {...sortLink(key, i)}
+                        className={cn(j === 0 && groupStart(i), 'bg-slate-50')} />
+          ))}
+        </Fragment>
+      ))}
+    </>
   )
 }
 
@@ -211,6 +253,42 @@ export function Units({ units }: { units: number }) {
       <span className="mr-1.5 rounded bg-red-100 px-1.5 py-0.5 text-xs font-medium">Negative stock</span>
       {formatUnits(units)}
     </span>
+  )
+}
+
+// The cells of one period, one for each column that is shown
+export function PeriodCells<Key extends string>({ keys, periodIndex, className, children }: {
+  keys: Key[]
+  periodIndex: number
+  className?: string
+  children: (key: Key) => React.ReactNode
+}) {
+  return (
+    <>
+      {keys.map((key, i) => (
+        <td key={key} className={cn(NUMBER_CELL, i === 0 && groupStart(periodIndex), className)}>
+          {children(key)}
+        </td>
+      ))}
+    </>
+  )
+}
+
+// A number as a link to the transactions behind it, in a new tab. Without an
+// address it is only the number. It is read out as, for example, "25.
+// Transactions of STM-005, used, December 2026".
+export function TransactionsLink({ href, value, about, children }: {
+  href: string | null
+  value: string // the number as text, because the label replaces what is inside
+  about: string // for example "STM-005, used, December 2026"
+  children: React.ReactNode
+}) {
+  if (href === null) return <>{children}</>
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer" aria-label={`${value}. Transactions of ${about}`}
+       className="rounded outline-none hover:underline focus-visible:underline focus-visible:ring-2 focus-visible:ring-ring">
+      {children}
+    </a>
   )
 }
 

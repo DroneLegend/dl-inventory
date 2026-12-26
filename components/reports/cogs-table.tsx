@@ -13,20 +13,23 @@ import {
   Amount,
   ColumnHeadings,
   FailureBox,
-  groupStart,
   ItemCells,
   ItemSubHeadings,
+  LineHeading,
   NoCostNote,
-  NUMBER_CELL,
+  PeriodCells,
+  PeriodSubHeadings,
   ReportTitle,
-  SubHeading,
   TableBox,
+  TransactionsLink,
   WideCell,
-  WideHeading,
+  type SortLink,
 } from '@/components/reports/table-parts'
-import type { CogsView, ItemCell, LineCell, SectionKey } from '@/lib/cogs-view'
+import type { CogsPeriod, CogsView, ItemCell, LineCell, SectionKey } from '@/lib/cogs-view'
 import { formatUnitCost } from '@/lib/costs'
 import { formatDollars, formatUnits } from '@/lib/inventory-value'
+import { columnLabel, type ColumnKey, type Layout } from '@/lib/report-columns'
+import type { ReportLinks } from '@/lib/report-links'
 import { cogsFailures, cogsLeftOutNotes, SEPARATE_SECTIONS_NOTE, unclassifiedNote } from '@/lib/report-notes'
 import { cn } from '@/lib/utils'
 
@@ -35,13 +38,16 @@ const showsSign = (section: SectionKey) => section !== 'shipments'
 // A cost change moves no units
 const hasUnits = (section: SectionKey) => section !== 'costChange'
 
-export default function CogsTable({ view, runAt }: {
+export default function CogsTable({ view, layout, links, sortLink, runAt }: {
   view: CogsView
+  layout: Layout
+  links: ReportLinks
+  sortLink: SortLink
   runAt: string // for example "Dec 24, 2026, 3:15 PM"
 }) {
   const { periods, sections, hasFailures } = view
   const unclassified = unclassifiedNote(view)
-  const periodKeys = periods.map((period) => period.key)
+  const keys = layout.columns
 
   return (
     <section className="space-y-4">
@@ -61,18 +67,13 @@ export default function CogsTable({ view, runAt }: {
         <TableBox label="COGS by report line table">
           <thead className="sticky top-0 z-20">
             <tr>
-              <WideHeading>Report line</WideHeading>
-              <ColumnHeadings columns={periods} span={3} />
+              <LineHeading sortLink={sortLink} />
+              <ColumnHeadings columns={periods} span={keys.length} />
             </tr>
             <tr>
-              <ItemSubHeadings />
-              {periods.map((period, i) => (
-                <Fragment key={period.key}>
-                  <SubHeading className={cn(groupStart(i), 'bg-slate-50')}>Units</SubHeading>
-                  <SubHeading className="bg-slate-50">Unit cost</SubHeading>
-                  <SubHeading className="bg-slate-50">Total cost</SubHeading>
-                </Fragment>
-              ))}
+              <ItemSubHeadings sortLink={sortLink} />
+              <PeriodSubHeadings periods={periods} keys={keys} sortLink={sortLink}
+                                 labelOf={(key) => columnLabel('cogs', key)} />
             </tr>
           </thead>
 
@@ -82,7 +83,7 @@ export default function CogsTable({ view, runAt }: {
                 <WideCell scope="rowgroup" className="bg-slate-200 font-semibold text-slate-800">
                   {section.title}
                 </WideCell>
-                <td colSpan={periods.length * 3} />
+                <td colSpan={periods.length * keys.length} />
               </tr>
 
               {section.lines.map((line) => (
@@ -94,13 +95,18 @@ export default function CogsTable({ view, runAt }: {
                     <WideCell scope="row" className={line.isUnclassified ? 'bg-amber-100' : 'bg-white'}>
                       <LineButton lineKey={line.key}>{line.name}</LineButton>
                     </WideCell>
-                    <LineCells cells={line.cells} section={section.key} periodKeys={periodKeys} />
+                    <LineCells cells={line.cells} section={section.key} periods={periods} keys={keys}
+                               link={{ name: line.name, hrefOf: (i) => links.cogs(section.key, line.name, null, i) }} />
                   </tr>
                   <LineItems lineKey={line.key}>
                     {line.items.map((item) => (
                       <tr key={item.itemId} className="text-slate-600 [&>*]:border-b [&>*]:border-slate-100">
                         <ItemCells sku={item.sku} name={item.name} />
-                        <ItemNumberCells cells={item.cells} section={section.key} periodKeys={periodKeys} />
+                        <ItemNumberCells cells={item.cells} section={section.key} periods={periods} keys={keys}
+                                         link={{
+                                           name: `${item.sku}, ${line.name}`,
+                                           hrefOf: (i) => links.cogs(section.key, line.name, item.itemId, i),
+                                         }} />
                       </tr>
                     ))}
                   </LineItems>
@@ -109,7 +115,7 @@ export default function CogsTable({ view, runAt }: {
 
               <tr className="bg-slate-50 font-semibold text-slate-800 [&>*]:border-t [&>*]:border-t-slate-300">
                 <WideCell scope="row" className="bg-slate-50">{section.totalLabel}</WideCell>
-                <LineCells cells={section.totals} section={section.key} periodKeys={periodKeys} />
+                <LineCells cells={section.totals} section={section.key} periods={periods} keys={keys} />
               </tr>
             </tbody>
           ))}
@@ -133,43 +139,50 @@ export default function CogsTable({ view, runAt }: {
 
 // ---- Pieces ------------------------------------------------------------------
 
-type CellsProps<T> = { cells: T[]; section: SectionKey; periodKeys: string[] }
+type CellsProps<T> = {
+  cells: T[]
+  section: SectionKey
+  periods: CogsPeriod[]
+  keys: ColumnKey[]
+  // Where the numbers of each period go. A total has no links.
+  link?: { name: string; hrefOf: (periodIndex: number) => string | null }
+}
 
 // The numbers of a report line or a total, for every period. The unit cost stays
 // empty, because a line mixes different items.
-function LineCells({ cells, section, periodKeys }: CellsProps<LineCell>) {
+function LineCells({ cells, keys, ...props }: CellsProps<LineCell>) {
   return (
     <>
-      {cells.map(({ units, dollars, isExcluded, noCostItems }, i) => (
-        <Fragment key={periodKeys[i]}>
-          <td className={cn(NUMBER_CELL, groupStart(i))}>
-            {hasUnits(section) && formatUnits(units, showsSign(section))}
-          </td>
-          <td className={NUMBER_CELL} />
-          <td className={NUMBER_CELL}>
-            <Dollars amount={dollars} isExcluded={isExcluded} section={section} />
-            <NoCostNote dollars={dollars} noCostItems={noCostItems} />
-          </td>
-        </Fragment>
+      {cells.map((cell, i) => (
+        <PeriodCells key={props.periods[i].key} keys={keys} periodIndex={i}>
+          {(key) => {
+            if (key === 'unitCost') return null
+            if (key === 'units') return <SectionUnits cell={cell} periodIndex={i} {...props} />
+            return (
+              <>
+                <Dollars cell={cell} periodIndex={i} {...props} />
+                <NoCostNote dollars={cell.dollars} noCostItems={cell.noCostItems} />
+              </>
+            )
+          }}
+        </PeriodCells>
       ))}
     </>
   )
 }
 
 // The numbers of one item, for every period
-function ItemNumberCells({ cells, section, periodKeys }: CellsProps<ItemCell>) {
+function ItemNumberCells({ cells, keys, ...props }: CellsProps<ItemCell>) {
   return (
     <>
       {cells.map((cell, i) => (
-        <Fragment key={periodKeys[i]}>
-          <td className={cn(NUMBER_CELL, groupStart(i))}>
-            {hasUnits(section) && formatUnits(cell.units, showsSign(section))}
-          </td>
-          <td className={NUMBER_CELL}>{hasUnits(section) && <UnitCost cell={cell} />}</td>
-          <td className={NUMBER_CELL}>
-            <Dollars amount={cell.dollars} isExcluded={cell.isExcluded} section={section} />
-          </td>
-        </Fragment>
+        <PeriodCells key={props.periods[i].key} keys={keys} periodIndex={i}>
+          {(key) => {
+            if (key === 'unitCost') return hasUnits(props.section) && <UnitCost cell={cell} />
+            if (key === 'units') return <SectionUnits cell={cell} periodIndex={i} {...props} />
+            return <Dollars cell={cell} periodIndex={i} {...props} />
+          }}
+        </PeriodCells>
       ))}
     </>
   )
@@ -182,13 +195,36 @@ function UnitCost({ cell: { dollars, isExcluded, averageUnitCost } }: { cell: It
   return <Amount amount={averageUnitCost} isExcluded={isExcluded} format={formatUnitCost} />
 }
 
-function Dollars({ amount, isExcluded, section }: {
-  amount: number | null
-  isExcluded: boolean
-  section: SectionKey
-}) {
+type CellProps = Omit<CellsProps<never>, 'cells' | 'keys'> & {
+  cell: { units: number; dollars: number | null; isExcluded: boolean }
+  periodIndex: number
+}
+
+// What a link is about, for example "STEM Fundamentals, shipments, December 2026"
+const aboutOf = (name: string, { section, periods, periodIndex }: CellProps) =>
+  `${name}, ${section}, ${periods[periodIndex].name}`
+
+function SectionUnits(props: CellProps) {
+  const { cell, section, periodIndex, link } = props
+  if (!hasUnits(section)) return null
+  const units = formatUnits(cell.units, showsSign(section))
+  if (!link) return <>{units}</>
   return (
-    <Amount amount={amount} isExcluded={isExcluded}
-            format={(dollars) => formatDollars(dollars, showsSign(section))} />
+    <TransactionsLink href={link.hrefOf(periodIndex)} value={units} about={aboutOf(link.name, props)}>
+      {units}
+    </TransactionsLink>
+  )
+}
+
+function Dollars(props: CellProps) {
+  const { cell: { dollars, isExcluded }, section, periodIndex, link } = props
+  const format = (amount: number) => formatDollars(amount, showsSign(section))
+  const amount = <Amount amount={dollars} isExcluded={isExcluded} format={format} />
+  // "No cost" and "Excluded" are not links
+  if (!link || dollars === null || isExcluded) return amount
+  return (
+    <TransactionsLink href={link.hrefOf(periodIndex)} value={format(dollars)} about={aboutOf(link.name, props)}>
+      {amount}
+    </TransactionsLink>
   )
 }

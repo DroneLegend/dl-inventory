@@ -13,18 +13,21 @@ import {
   FailureBox,
   GROUP_START,
   GroupHeadingRow,
-  groupStart,
   ItemCells,
   ItemHeadings,
   NoCostNote,
   NoItemsRow,
   NUMBER_CELL,
+  PeriodCells,
+  PeriodSubHeadings,
   ReportTitle,
   SubHeading,
   SubtotalRow,
   TableBox,
   TotalCells,
+  TransactionsLink,
   Units,
+  type SortLink,
 } from '@/components/reports/table-parts'
 import { formatUnitCost } from '@/lib/costs'
 import {
@@ -36,23 +39,40 @@ import {
   type ValueRow,
   type ValueView,
 } from '@/lib/inventory-value'
+import { columnLabel, isChangeColumn, type ColumnKey, type Layout } from '@/lib/report-columns'
 import type { Grouped, ValueGroup } from '@/lib/report-groups'
+import type { ReportLinks } from '@/lib/report-links'
 import { describeLeftOut, groupFailures, partlyKnownNote, valueFailures } from '@/lib/report-notes'
 import { cn } from '@/lib/utils'
 
-export default function InventoryValueTable({ columns, view, grouped, runAt }: {
+// The heading "Change" stands above these, so their own names are shorter
+const CHANGE_LABELS: Record<string, string> = {
+  changeUnits: 'Units', changeValue: 'Value', changePercent: 'Value %',
+}
+
+export default function InventoryValueTable({ columns, view, layout, grouped, links, sortLink, runAt }: {
   columns: ValueColumn[]
   view: ValueView
+  layout: Layout
   grouped?: Grouped<ValueGroup> // only when the rows are in groups
+  links: ReportLinks
+  sortLink: SortLink
   runAt: string // for example "Dec 24, 2026, 3:15 PM"
 }) {
-  const { rows, totalChange, notes } = view
+  const { rows, totals, totalChange, notes } = view
   const first = columns[0]
   const last = columns[columns.length - 1]
   const failures = valueFailures(columns, view)
   const groupProblems = groupFailures(grouped?.problems ?? [])
   const partlyKnown = partlyKnownNote(columns, view)
-  const numberColumns = columns.length * 3 + (totalChange ? 3 : 0)
+  // The columns of each period, and the change columns at the end
+  const periodKeys = layout.columns.filter((key) => !isChangeColumn('value', key))
+  const changeKeys = layout.columns.filter((key) => isChangeColumn('value', key))
+  const numberColumns = columns.length * periodKeys.length + changeKeys.length
+
+  const itemRow = (row: ValueRow) => (
+    <ItemRow key={row.itemId} row={row} columns={columns} periodKeys={periodKeys} changeKeys={changeKeys} links={links} />
+  )
 
   return (
     <section className="space-y-4">
@@ -64,10 +84,10 @@ export default function InventoryValueTable({ columns, view, grouped, runAt }: {
       <TableBox label="Inventory value table">
         <thead className="sticky top-0 z-20">
           <tr>
-            <ItemHeadings />
-            <ColumnHeadings columns={columns} span={3} />
-            {totalChange && (
-              <th colSpan={3} scope="colgroup"
+            <ItemHeadings sortLink={sortLink} />
+            <ColumnHeadings columns={columns} span={periodKeys.length} />
+            {changeKeys.length > 0 && (
+              <th colSpan={changeKeys.length} scope="colgroup"
                   className={cn(GROUP_START, 'bg-slate-100 px-3 pt-2 text-center font-normal whitespace-nowrap')}>
                 <span className="block font-semibold text-slate-800">Change</span>
                 <span className="block text-xs text-slate-500">{`From: ${first.name}`}</span>
@@ -76,20 +96,12 @@ export default function InventoryValueTable({ columns, view, grouped, runAt }: {
             )}
           </tr>
           <tr>
-            {columns.map((column, i) => (
-              <Fragment key={column.key}>
-                <SubHeading className={cn(groupStart(i), 'bg-slate-50')}>Units</SubHeading>
-                <SubHeading className="bg-slate-50">Unit cost</SubHeading>
-                <SubHeading className="bg-slate-50">Value</SubHeading>
-              </Fragment>
+            <PeriodSubHeadings periods={columns} keys={periodKeys} sortLink={sortLink}
+                               labelOf={(key) => columnLabel('value', key)} />
+            {changeKeys.map((key, i) => (
+              <SubHeading key={key} label={CHANGE_LABELS[key]} period="Change" {...sortLink(key, null)}
+                          className={cn(i === 0 && GROUP_START, 'bg-slate-100')} />
             ))}
-            {totalChange && (
-              <>
-                <SubHeading className={cn(GROUP_START, 'bg-slate-100')}>Units</SubHeading>
-                <SubHeading className="bg-slate-100">Value</SubHeading>
-                <SubHeading className="bg-slate-100">Value %</SubHeading>
-              </>
-            )}
           </tr>
         </thead>
 
@@ -97,20 +109,18 @@ export default function InventoryValueTable({ columns, view, grouped, runAt }: {
           grouped.groups.map((group) => (
             <tbody key={group.key}>
               <GroupHeadingRow name={group.name} span={numberColumns} />
-              {group.rows.map((row) => <ItemRow key={row.itemId} row={row} columns={columns} />)}
+              {group.rows.map(itemRow)}
               <SubtotalRow name={group.name}>
                 {group.cells.map(({ units, dollars, noCostItems }, i) => (
-                  <Fragment key={columns[i].key}>
-                    <td className={cn(NUMBER_CELL, groupStart(i))}><Units units={units} /></td>
-                    <td className={NUMBER_CELL} />
-                    <td className={NUMBER_CELL}>
-                      <Amount amount={dollars} isExcluded={group.isExcluded} format={formatDollars} />
-                      <NoCostNote dollars={dollars} noCostItems={noCostItems} />
-                    </td>
-                  </Fragment>
+                  <PeriodCells key={columns[i].key} keys={periodKeys} periodIndex={i}>
+                    {(key) => (
+                      <TotalCell column={key} units={units} dollars={dollars} isExcluded={group.isExcluded}
+                                 noCostItems={noCostItems} />
+                    )}
+                  </PeriodCells>
                 ))}
                 {group.change && (
-                  <ChangeCells change={group.change.change} isExcluded={group.isExcluded}
+                  <ChangeCells keys={changeKeys} change={group.change.change} isExcluded={group.isExcluded}
                                noCostItems={group.change.noCostItems} />
                 )}
               </SubtotalRow>
@@ -118,7 +128,7 @@ export default function InventoryValueTable({ columns, view, grouped, runAt }: {
           ))
         ) : (
           <tbody>
-            {rows.map((row) => <ItemRow key={row.itemId} row={row} columns={columns} />)}
+            {rows.map(itemRow)}
             {rows.length === 0 && <NoItemsRow span={2 + numberColumns} />}
           </tbody>
         )}
@@ -127,13 +137,16 @@ export default function InventoryValueTable({ columns, view, grouped, runAt }: {
           <tr className="[&>*]:border-t-2 [&>*]:border-t-slate-300">
             <TotalCells />
             {columns.map((column, i) => (
-              <Fragment key={column.key}>
-                <td className={cn(NUMBER_CELL, groupStart(i), 'bg-slate-50')}><Units units={column.totals.units} /></td>
-                <td className={cn(NUMBER_CELL, 'bg-slate-50')} />
-                <td className={cn(NUMBER_CELL, 'bg-slate-50')}>{formatDollars(column.totals.value)}</td>
-              </Fragment>
+              <PeriodCells key={column.key} keys={periodKeys} periodIndex={i} className="bg-slate-50">
+                {(key) => (
+                  <TotalCell column={key} units={column.totals.units} {...totals[i]} noCostItems={0} />
+                )}
+              </PeriodCells>
             ))}
-            {totalChange && <ChangeCells change={totalChange} isExcluded={false} />}
+            {totalChange && (
+              <ChangeCells keys={changeKeys} change={totalChange}
+                           isExcluded={totals.every((total) => total.isExcluded)} />
+            )}
           </tr>
         </tfoot>
       </TableBox>
@@ -154,41 +167,89 @@ export default function InventoryValueTable({ columns, view, grouped, runAt }: {
 
 // ---- Pieces ------------------------------------------------------------------
 
-// One item, with every period or date
-function ItemRow({ row, columns }: { row: ValueRow; columns: ValueColumn[] }) {
+// One item, with every period or date. Units and value are links to the
+// transactions through the end of the period.
+function ItemRow({ row, columns, periodKeys, changeKeys, links }: {
+  row: ValueRow
+  columns: ValueColumn[]
+  periodKeys: ColumnKey[]
+  changeKeys: ColumnKey[]
+  links: ReportLinks
+}) {
   return (
     <tr className="[&>*]:border-b [&>*]:border-slate-100">
       <ItemCells sku={row.sku} name={row.name} />
-      {row.cells.map((cell, i) => (
-        <Fragment key={columns[i].key}>
-          <td className={cn(NUMBER_CELL, groupStart(i))}><Units units={cell.units} /></td>
-          <td className={NUMBER_CELL}>
-            <Amount amount={cell.unitCost} isExcluded={cell.isExcluded} format={formatUnitCost} />
-          </td>
-          <td className={NUMBER_CELL}>
-            <Amount amount={cell.value} isExcluded={cell.isExcluded} format={formatDollars} />
-          </td>
-        </Fragment>
-      ))}
-      {row.change && <ChangeCells change={row.change} isExcluded={row.isExcluded} />}
+      {row.cells.map((cell, i) => {
+        const href = links.balance(row.itemId, i)
+        const about = (key: ColumnKey) =>
+          `${row.sku}, ${columnLabel('value', key).toLowerCase()}, through the end of ${columns[i].name}`
+        return (
+          <PeriodCells key={columns[i].key} keys={periodKeys} periodIndex={i}>
+            {(key) => {
+              if (key === 'unitCost') {
+                return <Amount amount={cell.unitCost} isExcluded={cell.isExcluded} format={formatUnitCost} />
+              }
+              if (key === 'units') {
+                return (
+                  <TransactionsLink href={href} value={formatUnits(cell.units)} about={about(key)}>
+                    <Units units={cell.units} />
+                  </TransactionsLink>
+                )
+              }
+              const value = <Amount amount={cell.value} isExcluded={cell.isExcluded} format={formatDollars} />
+              // "No cost" and "Excluded" are not links
+              return cell.value === null || cell.isExcluded ? value : (
+                <TransactionsLink href={href} value={formatDollars(cell.value)} about={about(key)}>{value}</TransactionsLink>
+              )
+            }}
+          </PeriodCells>
+        )
+      })}
+      {row.change && <ChangeCells keys={changeKeys} change={row.change} isExcluded={row.isExcluded} />}
     </tr>
   )
 }
 
-// The three cells at the end of a row
-function ChangeCells({ change, isExcluded, noCostItems = 0 }: {
+// One number of a subtotal or the total. The unit cost stays empty, because
+// different items are mixed.
+function TotalCell({ column, units, dollars, isExcluded, noCostItems }: {
+  column: ColumnKey
+  units: number
+  dollars: number | null
+  isExcluded: boolean
+  noCostItems: number // only for a subtotal
+}) {
+  if (column === 'unitCost') return null
+  if (column === 'units') return <Units units={units} />
+  return (
+    <>
+      <Amount amount={dollars} isExcluded={isExcluded} format={formatDollars} />
+      <NoCostNote dollars={dollars} noCostItems={noCostItems} />
+    </>
+  )
+}
+
+// The change columns at the end of a row
+function ChangeCells({ keys, change, isExcluded, noCostItems = 0 }: {
+  keys: ColumnKey[]
   change: Change
   isExcluded: boolean
   noCostItems?: number // only for the subtotal of a group
 }) {
   return (
     <>
-      <td className={cn(NUMBER_CELL, GROUP_START, 'bg-slate-50')}>{formatUnits(change.units, true)}</td>
-      <td className={cn(NUMBER_CELL, 'bg-slate-50')}>
-        <Amount amount={change.value} isExcluded={isExcluded} format={(value) => formatDollars(value, true)} />
-        <NoCostNote dollars={change.value} noCostItems={noCostItems} />
-      </td>
-      <td className={cn(NUMBER_CELL, 'bg-slate-50')}>{formatPercent(change.percent)}</td>
+      {keys.map((key, i) => (
+        <td key={key} className={cn(NUMBER_CELL, i === 0 && GROUP_START, 'bg-slate-50')}>
+          {key === 'changeUnits' && formatUnits(change.units, true)}
+          {key === 'changeValue' && (
+            <>
+              <Amount amount={change.value} isExcluded={isExcluded} format={(value) => formatDollars(value, true)} />
+              <NoCostNote dollars={change.value} noCostItems={noCostItems} />
+            </>
+          )}
+          {key === 'changePercent' && formatPercent(change.percent)}
+        </td>
+      ))}
     </>
   )
 }

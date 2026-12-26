@@ -48,6 +48,10 @@ export type ValueRow = {
   change: Change | null // null when there is only one column
 }
 
+// The dollars of a total row. `dollars` is null when no item has known dollars.
+// Then the row says "Excluded" if all items are excluded, otherwise "No cost".
+export type TotalDollars = { dollars: number | null; isExcluded: boolean }
+
 export type ColumnNotes = {
   noCostItems: number
   noCostSkus: string[]
@@ -57,6 +61,9 @@ export type ColumnNotes = {
 
 export type ValueView = {
   rows: ValueRow[]
+  // The total row of each column, in the same order. The checks use the known
+  // dollars in ValueColumn.totals instead.
+  totals: TotalDollars[]
   totalChange: Change | null
   notes: ColumnNotes[] // one for each column, in the same order
   // Items with a known value in only one of the first and last columns. The
@@ -127,6 +134,19 @@ export function calculateChange(
   return { units, value, percent: first.value > 0 ? (value / first.value) * 100 : null }
 }
 
+// ---- Totals ------------------------------------------------------------------
+
+// `known` is the sum of the known dollars of these items. When nothing is known
+// that sum is zero, which must not look like a real $0.00. This is the same rule
+// as for the subtotals in lib/report-groups.ts.
+export function totalDollars(
+  known: number,
+  items: { dollars: number | null; isExcluded: boolean }[]
+): TotalDollars {
+  const isUnknown = items.length > 0 && items.every((item) => item.dollars === null)
+  return { dollars: isUnknown ? null : known, isExcluded: isUnknown && items.every((item) => item.isExcluded) }
+}
+
 // ---- The table ---------------------------------------------------------------
 
 export function buildValueView(items: Item[], columns: ValueColumn[]): ValueView {
@@ -154,14 +174,21 @@ export function buildValueView(items: Item[], columns: ValueColumn[]): ValueView
   const skusWhere = (matches: (itemId: string) => boolean) =>
     sorted.filter((item) => matches(item.id)).map((item) => item.sku)
 
+  // Leave out only items that are inactive and have no units in any column
+  const rows = allRows
+    .filter(({ isActive, row }) => isActive || row.cells.some((cell) => cell.units !== 0))
+    .map(({ row }) => row)
+  const totals = columns.map((column, i) =>
+    totalDollars(column.totals.value, rows.map(({ cells }) => ({
+      dollars: cells[i].value, isExcluded: cells[i].isExcluded,
+    })))
+  )
+  const totalOf = (i: number) => ({ units: columns[i].totals.units, value: totals[i].dollars })
+
   return {
-    // Leave out only items that are inactive and have no units in any column
-    rows: allRows
-      .filter(({ isActive, row }) => isActive || row.cells.some((cell) => cell.units !== 0))
-      .map(({ row }) => row),
-    totalChange: hasChange
-      ? calculateChange(columns[0].totals, columns[columns.length - 1].totals)
-      : null,
+    rows,
+    totals,
+    totalChange: hasChange ? calculateChange(totalOf(0), totalOf(columns.length - 1)) : null,
     notes: columns.map((column, i) => ({
       noCostItems: column.noCostItems,
       noCostSkus: skusWhere((id) => {

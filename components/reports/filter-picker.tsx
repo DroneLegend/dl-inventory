@@ -11,7 +11,7 @@
 // -----------------------------------------------------------------------------
 
 import { useState } from 'react'
-import { ChevronDown, ChevronRight } from 'lucide-react'
+import PickerSection from '@/components/reports/picker-section'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -39,55 +39,42 @@ export default function FilterPicker({ filters, options, isOpen, onOpenChange, o
   isPending: boolean
 }) {
   const count = countFilters(filters)
-  const Arrow = isOpen ? ChevronDown : ChevronRight
 
   return (
-    <div className="rounded-lg border border-slate-200">
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-        <button
-          type="button" aria-expanded={isOpen} aria-controls="report-filters"
-          onClick={() => onOpenChange(!isOpen)}
-          className="flex items-center gap-1.5 text-sm font-medium text-slate-800 hover:text-brand-navy"
-        >
-          <Arrow aria-hidden className="h-4 w-4" />
-          {`Filters (${count === 0 ? 'none' : count} in use)`}
-        </button>
-        {count > 0 && (
-          <Button type="button" variant="outline" size="sm" disabled={isPending} onClick={onClear}>
-            Clear filters
-          </Button>
+    <PickerSection
+      id="report-filters" title={`Filters (${count === 0 ? 'none' : count} in use)`}
+      isOpen={isOpen} onOpenChange={onOpenChange}
+      action={count > 0 && (
+        <Button type="button" variant="outline" size="sm" disabled={isPending} onClick={onClear}>
+          Clear filters
+        </Button>
+      )}
+    >
+      <div className="grid gap-4 md:grid-cols-2">
+        {options === null ? (
+          <p className="text-sm text-slate-500">The lists to choose from could not be loaded.</p>
+        ) : (
+          LIST_FILTERS.map((key) => (
+            <CheckList
+              key={key} filter={key} options={options[key]} chosen={filters[key]}
+              onChange={(chosen) => onChange({ ...filters, [key]: chosen })}
+            />
+          ))
         )}
+        <fieldset className="space-y-1.5">
+          <legend className="text-sm font-medium">Status</legend>
+          {STATUSES.map((status) => (
+            <label key={status} className="flex items-center gap-2 text-sm">
+              <input
+                type="radio" name="report-status" checked={filters.status === status}
+                onChange={() => onChange({ ...filters, status })}
+              />
+              {STATUS_LABELS[status]}
+            </label>
+          ))}
+        </fieldset>
       </div>
-
-      <div id="report-filters" hidden={!isOpen} className="border-t border-slate-200 p-3">
-        {isOpen && (
-          <div className="grid gap-4 md:grid-cols-2">
-            {options === null ? (
-              <p className="text-sm text-slate-500">The lists to choose from could not be loaded.</p>
-            ) : (
-              LIST_FILTERS.map((key) => (
-                <CheckList
-                  key={key} filter={key} options={options[key]} chosen={filters[key]}
-                  onChange={(chosen) => onChange({ ...filters, [key]: chosen })}
-                />
-              ))
-            )}
-            <fieldset className="space-y-1.5">
-              <legend className="text-sm font-medium">Status</legend>
-              {STATUSES.map((status) => (
-                <label key={status} className="flex items-center gap-2 text-sm">
-                  <input
-                    type="radio" name="report-status" checked={filters.status === status}
-                    onChange={() => onChange({ ...filters, status })}
-                  />
-                  {STATUS_LABELS[status]}
-                </label>
-              ))}
-            </fieldset>
-          </div>
-        )}
-      </div>
-    </div>
+    </PickerSection>
   )
 }
 
