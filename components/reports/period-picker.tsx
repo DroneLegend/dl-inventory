@@ -58,6 +58,7 @@ const QUARTERS = ['Q1', 'Q2', 'Q3', 'Q4'].map((value) => ({ value, label: value 
 
 type Props = {
   choices: ReportChoices // what the address says now
+  savedId: string | null // the saved report that is open. It stays in the address after Run.
   today: string // 'YYYY-MM-DD' in Eastern time, from the server
   options: FilterOptions | null // what the filters offer; null if it could not be loaded
 }
@@ -79,7 +80,7 @@ export default function PeriodPicker(props: Props) {
 
 type OpenSections = { filters: boolean; columns: boolean }
 
-function PickerForm({ choices, today, options, open, onOpen }: Props & {
+function PickerForm({ choices, savedId, today, options, open, onOpen }: Props & {
   open: OpenSections
   onOpen: (sections: Partial<OpenSections>) => void
 }) {
@@ -107,7 +108,7 @@ function PickerForm({ choices, today, options, open, onOpen }: Props & {
   // The address of what is chosen in the form. The sorting is not part of the
   // form, so it is the one of the report on the screen.
   const hrefOf = (chosen: ReportChoices) =>
-    buildReportsHref({ ...chosen, sort: chosen.view === choices.view ? choices.sort : null })
+    buildReportsHref({ ...chosen, sort: chosen.view === choices.view ? choices.sort : null }, savedId)
 
   const isChoosing = draft.compare === 'choose'
   const periodCount =
@@ -244,7 +245,8 @@ function PickerForm({ choices, today, options, open, onOpen }: Props & {
             // Reset the form as well, in case something was changed but not run
             setDraft(defaultChoices(today))
             setColumnOrder(defaultColumns('value'))
-            goTo('/reports')
+            // Not plain /reports, because that opens the default saved report
+            goTo('/reports?view=value')
           }}
         >
           Reset

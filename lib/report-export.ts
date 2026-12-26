@@ -97,8 +97,9 @@ type Table = {
   nameColumns: number
 }
 
-// `runAt` is, for example, "Dec 24, 2026, 3:15 PM"
-export function buildReportExport(report: FinishedReport, runAt: string): ReportExport {
+// `runAt` is, for example, "Dec 24, 2026, 3:15 PM". `savedName` is the name of the
+// saved report that is open, if there is one.
+export function buildReportExport(report: FinishedReport, runAt: string, savedName: string | null = null): ReportExport {
   const title = VIEW_NAMES[report.kind]
   const table = buildTable(report)
   return {
@@ -107,6 +108,7 @@ export function buildReportExport(report: FinishedReport, runAt: string): Report
     rows: [
       textRow('Drone Legends'),
       textRow(title),
+      ...(savedName !== null ? [textRow('Saved report', savedName)] : []),
       textRow('Report run', `${runAt}, Eastern time`),
       ...table.periods.map((period, i): ExportRow => ({
         type: 'period',

@@ -6,31 +6,42 @@
 // Every choice lives in the page address, so reload, the Back button and a
 // bookmark work. This page only reads data, in lib/report-run.ts. If the choices
 // are not valid or anything fails to load, it shows a message and no numbers.
+//
+// Two addresses lead to a complete one, which then shows the report:
+//   /reports              the default saved report of this admin, if there is one
+//   /reports?saved=<id>   that saved report, with its periods for today
 // -----------------------------------------------------------------------------
 
+import { redirect } from 'next/navigation'
 import CogsTable from '@/components/reports/cogs-table'
 import ExportLinks from '@/components/reports/export-links'
 import InventoryValueTable from '@/components/reports/inventory-value-table'
 import MovementTable from '@/components/reports/movement-table'
 import PeriodPicker from '@/components/reports/period-picker'
+import SaveReport from '@/components/reports/save-report'
+import SavedReports from '@/components/reports/saved-reports'
 import type { SortLink } from '@/components/reports/table-parts'
 import { requireActiveAdmin } from '@/lib/auth'
+import { todayInEastern } from '@/lib/dates'
 import { layoutOf } from '@/lib/report-columns'
 import type { FinishedReport } from '@/lib/report-export'
 import type { ReportLinks } from '@/lib/report-links'
-import { buildExportHref, buildReportsHref, type RawSearchParams, type ReportChoices } from '@/lib/report-periods'
+import { buildExportHref, buildReportsHref, choicesToQuery, type RawSearchParams, type ReportChoices } from '@/lib/report-periods'
 import { runReport } from '@/lib/report-run'
 import { directionOf, nextSort } from '@/lib/report-sort'
+import { canMove, isChanged, openAddress, viewNameOf } from '@/lib/saved-reports'
+import { loadSavedReports } from '@/lib/saved-reports-data'
 
 export const metadata = {
   title: 'Reports — DL Inventory',
 }
 
 // The table of the chosen view
-function ReportTable({ report, links, choices, runAt }: {
+function ReportTable({ report, links, choices, savedId, runAt }: {
   report: FinishedReport
   links: ReportLinks
   choices: ReportChoices
+  savedId: string | null // the saved report that is open
   runAt: string
 }) {
   const layout = layoutOf(report.kind, report.layout, report.ranges.length)
@@ -38,7 +49,7 @@ function ReportTable({ report, links, choices, runAt }: {
   const sortLink: SortLink = (key, periodIndex) => {
     const period = periodIndex === null ? null : layout.periodIds[periodIndex]
     return {
-      href: buildReportsHref({ ...choices, sort: nextSort(choices.view, choices.sort, key, period) }),
+      href: buildReportsHref({ ...choices, sort: nextSort(choices.view, choices.sort, key, period) }, savedId),
       direction: directionOf(choices.sort, key, period),
     }
   }
@@ -56,11 +67,19 @@ function ReportTable({ report, links, choices, runAt }: {
 
 export default async function ReportsPage({ searchParams }: { searchParams: RawSearchParams }) {
   // Only active admins can view this page
-  await requireActiveAdmin()
+  const profile = await requireActiveAdmin()
+  const today = todayInEastern()
+
+  // Does the address open a saved report?
+  const { list, error: listError } = await loadSavedReports(profile.id)
+  const opening = openAddress(searchParams, list, today)
+  if (opening.type === 'redirect') redirect(opening.href)
+  const { saved, problems, note } = opening
+  const savedId = saved?.id ?? null
 
   // Read the choices from the page address, and run the report
-  const run = await runReport(searchParams)
-  const { choices, today, options } = run
+  const run = await runReport(searchParams, today, problems)
+  const { choices, options } = run
 
   return (
     <div className="space-y-6">
@@ -71,7 +90,19 @@ export default async function ReportsPage({ searchParams }: { searchParams: RawS
         <p className="text-slate-500 mt-1">Compare inventory between periods or dates.</p>
       </div>
 
-      <PeriodPicker choices={choices} today={today} options={options} />
+      <SavedReports
+        // Without the choices of each report: the browser does not need them
+        reports={list && list.reports.map(({ id, name, query, isRelative, isShared, isOwn, ownerName }) =>
+          ({ id, name, viewName: viewNameOf(query), isRelative, isShared, isOwn, ownerName }))}
+        error={listError} defaultId={list && list.defaultId} openId={savedId} plainHref={buildReportsHref(choices)}
+      />
+
+      {/* For example a default report that is no longer shared */}
+      {note !== null && (
+        <p role="status" className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">{note}</p>
+      )}
+
+      <PeriodPicker choices={choices} savedId={savedId} today={today} options={options} />
 
       {/* Problems, such as an invalid date or a failed request */}
       {run.problem && (
@@ -84,14 +115,24 @@ export default async function ReportsPage({ searchParams }: { searchParams: RawS
 
       {run.report && (
         <>
-          <ExportLinks xlsxHref={buildExportHref(choices, 'xlsx')} csvHref={buildExportHref(choices, 'csv')} />
+          <SaveReport
+            query={choicesToQuery(choices).toString()} runOn={today} canMove={canMove(choices)}
+            ownNames={list && list.reports.filter(({ isOwn }) => isOwn).map(({ name }) => name)}
+            saved={saved && {
+              id: saved.id, name: saved.name, isOwn: saved.isOwn, isRelative: saved.isRelative,
+              isChanged: isChanged(saved, choices, run.options, today),
+            }}
+          />
+          <ExportLinks
+            xlsxHref={buildExportHref(choices, 'xlsx', savedId)} csvHref={buildExportHref(choices, 'csv', savedId)}
+          />
           {/* Which items the filters chose, so nobody takes these totals for everything */}
           {run.report.notice !== undefined && (
             <p className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 break-words">
               {run.report.notice}
             </p>
           )}
-          <ReportTable report={run.report} links={run.links} choices={choices} runAt={run.runAt} />
+          <ReportTable report={run.report} links={run.links} choices={choices} savedId={savedId} runAt={run.runAt} />
           {run.report.kind !== 'cogs' && run.report.hiddenNote !== undefined && (
             <p className="text-sm text-slate-600">{run.report.hiddenNote}</p>
           )}

@@ -5,16 +5,21 @@
 // as the Reports page, plus format=xlsx or format=csv. Active admins only. It
 // only reads data.
 //
+// With saved=<id>, the file also has the name of that saved report.
+//
 // If anything is wrong, the answer is a short text and no file.
 // -----------------------------------------------------------------------------
 
 import type { NextRequest } from 'next/server'
 import { requireActiveAdmin } from '@/lib/auth'
+import { todayInEastern } from '@/lib/dates'
 import { writeCsv } from '@/lib/report-csv'
 import { buildReportExport, exportFileName } from '@/lib/report-export'
-import type { RawSearchParams } from '@/lib/report-periods'
+import { toRawParams } from '@/lib/report-periods'
 import { runReport } from '@/lib/report-run'
 import { writeXlsx } from '@/lib/report-xlsx'
+import { isChanged, openAddress, savedTitle } from '@/lib/saved-reports'
+import { loadSavedReports } from '@/lib/saved-reports-data'
 
 // Always work it out again, and never keep a copy: the numbers change, and only
 // admins may see them
@@ -35,7 +40,7 @@ function refuse(status: 400 | 500, messages: string[]): Response {
 
 export async function GET(request: NextRequest) {
   // Sends everyone else away before anything is read
-  await requireActiveAdmin()
+  const profile = await requireActiveAdmin()
 
   const search = request.nextUrl.searchParams
   const formats = search.getAll('format')
@@ -44,19 +49,22 @@ export async function GET(request: NextRequest) {
     return refuse(400, ['The export address must have one format: xlsx or csv.'])
   }
 
-  // The same shape that Next.js gives the page: a repeated value is a list
-  const params: RawSearchParams = {}
-  for (const key of Array.from(search.keys())) {
-    const values = search.getAll(key)
-    params[key] = values.length > 1 ? values : values[0]
-  }
+  const params = toRawParams(search)
+  const today = todayInEastern()
 
-  const run = await runReport(params)
+  // The name of the saved report, if the address has one
+  const { list } = params.saved === undefined ? { list: null } : await loadSavedReports(profile.id)
+  const opening = openAddress(params, list, today)
+  if (opening.type === 'redirect') return refuse(400, ['The export address must have the choices of the report.'])
+
+  const run = await runReport(params, today, opening.problems)
   if (run.problem !== null) {
     return refuse(run.problem.type === 'invalid' ? 400 : 500, run.problem.messages)
   }
 
-  const content = buildReportExport(run.report, run.runAt)
+  const { saved } = opening
+  const savedName = saved && savedTitle(saved.name, isChanged(saved, run.choices, run.options, today))
+  const content = buildReportExport(run.report, run.runAt, savedName)
   let file: string | ArrayBuffer
   try {
     file = format === 'xlsx' ? await writeXlsx(content) : writeCsv(content)

@@ -36,6 +36,9 @@
 // Not for the COGS view:
 //   group     item (default), line or source
 //   hide      yes or no (default): hide items with zero stock and no activity
+// The saved report that was opened. It only gives the report its name, and this
+// file does not check it (see lib/saved-reports.ts):
+//   saved     the id of a saved report
 //
 // There is no database code here, so it can be tested on its own.
 // -----------------------------------------------------------------------------
@@ -134,7 +137,7 @@ function yearsBefore(date: string, years: number): string {
 }
 
 // Whole months: `length` months, starting `offset` months from the month of `date`
-function wholeMonths(date: string, offset: number, length: number): Period {
+export function wholeMonths(date: string, offset: number, length: number): Period {
   const [year, month] = date.split('-').map(Number)
   return {
     start: toText(new Date(Date.UTC(year, month - 1 + offset, 1))),
@@ -149,10 +152,10 @@ function weekOf(date: string): Period {
   return { start, end: addDays(start, 6) }
 }
 
-const MONTHS_IN = { month: 1, quarter: 3, year: 12 } as const
+export const MONTHS_IN = { month: 1, quarter: 3, year: 12 } as const
 
 // The day, week, month, quarter or year that contains a date
-function periodContaining(type: Exclude<PeriodType, 'custom'>, date: string): Period {
+export function periodContaining(type: Exclude<PeriodType, 'custom'>, date: string): Period {
   switch (type) {
     case 'day': return { start: date, end: date }
     case 'week': return weekOf(date)
@@ -200,7 +203,7 @@ export function buildPeriods(
 // ---- Periods as text in the address ------------------------------------------
 
 // Write a period the way the address holds it
-function periodText(type: PeriodType, { start, end }: Period): string {
+export function periodText(type: PeriodType, { start, end }: Period): string {
   switch (type) {
     case 'day':
     case 'week': return start
@@ -527,18 +530,40 @@ function tooEarly(): string {
 // Build the page address for a set of choices. Every choice is written out, also
 // when it is the default, so a bookmark still means the same next month. Only
 // filters, grouping, hiding, columns and sorting are left out when they are not used.
-export function buildReportsHref(choices: ReportChoices): string {
-  return `/reports?${choicesToQuery(choices).toString()}`
+// `savedId` is the saved report that is open, if there is one.
+export function buildReportsHref(choices: ReportChoices, savedId: string | null = null): string {
+  const params = choicesToQuery(choices)
+  if (savedId !== null) params.set('saved', savedId)
+  return `/reports?${params.toString()}`
 }
 
 // The address that downloads the same report as a file
-export function buildExportHref(choices: ReportChoices, format: 'xlsx' | 'csv'): string {
+export function buildExportHref(
+  choices: ReportChoices, format: 'xlsx' | 'csv', savedId: string | null = null
+): string {
   const params = choicesToQuery(choices)
+  if (savedId !== null) params.set('saved', savedId)
   params.set('format', format)
   return `/reports/export?${params.toString()}`
 }
 
-function choicesToQuery(choices: ReportChoices): URLSearchParams {
+// The part of an address behind the question mark, in the shape that Next.js
+// gives a page: a repeated value is a list
+export function toRawParams(search: URLSearchParams): RawSearchParams {
+  const params: RawSearchParams = {}
+  for (const key of Array.from(search.keys())) {
+    const values = search.getAll(key)
+    params[key] = values.length > 1 ? values : values[0]
+  }
+  return params
+}
+
+// Does the address hold any choice of a report?
+export function hasReportChoices(params: RawSearchParams): boolean {
+  return Object.keys(VALUE_NAMES).some((key) => params[key] !== undefined)
+}
+
+export function choicesToQuery(choices: ReportChoices): URLSearchParams {
   const params = new URLSearchParams()
   const { filters } = choices
   const values: Record<Key, string[]> = {

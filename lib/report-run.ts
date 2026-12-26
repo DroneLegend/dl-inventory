@@ -6,7 +6,7 @@
 // different numbers. This file only reads.
 // -----------------------------------------------------------------------------
 
-import { formatTimestamp, todayInEastern } from '@/lib/dates'
+import { formatTimestamp } from '@/lib/dates'
 import { buildReport } from '@/lib/report-build'
 import { loadReportData } from '@/lib/report-data'
 import type { FinishedReport } from '@/lib/report-export'
@@ -17,19 +17,21 @@ import { parseReportSearch, type RawSearchParams, type ReportChoices } from '@/l
 export type ReportRun = {
   choices: ReportChoices
   today: string
-  options: FilterOptions | null // what the filters offer; null if it could not be loaded
 } & (
-  | { report: FinishedReport; links: ReportLinks; runAt: string; problem: null }
+  // options   what the filters offer; null if it could not be loaded
+  | { report: FinishedReport; options: FilterOptions; links: ReportLinks; runAt: string; problem: null }
   // invalid   the choices in the address are not valid, or no item matches
   // failed    the data could not be loaded
-  | { report: null; problem: { type: 'invalid' | 'failed'; messages: string[] } }
+  | { report: null; options: FilterOptions | null; problem: { type: 'invalid' | 'failed'; messages: string[] } }
 )
 
 const LOAD_ERROR = 'The report data could not be loaded. Reload the page to try again.'
 
-export async function runReport(params: RawSearchParams): Promise<ReportRun> {
-  const today = todayInEastern()
-  const { choices, periods, dates, errors } = parseReportSearch(params, today)
+// `problems` are those found before, such as a saved report that does not exist.
+// If there are any, the report has no numbers.
+export async function runReport(params: RawSearchParams, today: string, problems: string[] = []): Promise<ReportRun> {
+  const { choices, periods, dates, errors: addressErrors } = parseReportSearch(params, today)
+  const errors = [...problems, ...addressErrors]
 
   // Also when the choices are not valid, because the form shows the lists of
   // product lines, kit types, sources and items
