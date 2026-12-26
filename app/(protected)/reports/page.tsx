@@ -8,10 +8,12 @@
 // anything fails to load, it shows a message and no numbers.
 // -----------------------------------------------------------------------------
 
+import CogsTable from '@/components/reports/cogs-table'
 import InventoryValueTable from '@/components/reports/inventory-value-table'
 import MovementTable from '@/components/reports/movement-table'
 import PeriodPicker from '@/components/reports/period-picker'
 import { requireActiveAdmin } from '@/lib/auth'
+import { buildCogsView } from '@/lib/cogs-view'
 import { formatTimestamp, todayInEastern } from '@/lib/dates'
 import {
   buildValueView,
@@ -21,7 +23,7 @@ import {
 } from '@/lib/inventory-value'
 import { buildMovementView } from '@/lib/movement-view'
 import { loadReportData } from '@/lib/report-data'
-import { parseReportSearch, type RawSearchParams } from '@/lib/report-periods'
+import { buildReportsHref, parseReportSearch, type RawSearchParams } from '@/lib/report-periods'
 import { buildDateBalances, buildPeriodReports } from '@/lib/reports'
 
 export const metadata = {
@@ -54,6 +56,11 @@ async function runReport({ choices, periods, dates }: Search, today: string): Pr
   if (choices.view === 'movement') {
     const view = buildMovementView(data.items, reports, choices.type)
     return { table: <MovementTable view={view} runAt={runAt} />, error: null }
+  }
+  if (choices.view === 'cogs') {
+    const view = buildCogsView(data.items, reports, choices.type)
+    // The key closes every line when the address changes
+    return { table: <CogsTable key={buildReportsHref(choices)} view={view} runAt={runAt} />, error: null }
   }
   return showValue(columnsFromPeriods(reports, choices.type))
 }

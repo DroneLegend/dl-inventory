@@ -234,8 +234,25 @@ describe('view', () => {
     expect(parse({ view: 'movement', mode: 'periods' }).errors).toEqual([])
   })
 
+  it('reads the COGS view with the same periods', () => {
+    const address = { type: 'week', compare: 'choose', period: ['2026-05-06', '2026-01-06'] }
+    const cogs = parse({ ...address, view: 'cogs' })
+    expect(cogs).toMatchObject({ choices: { view: 'cogs', mode: 'periods' }, errors: [] })
+    expect(cogs.periods).toEqual(parse(address).periods)
+    expect(buildReportsHref(cogs.choices)).toContain('view=cogs&mode=periods')
+  })
+
+  it('refuses the COGS view on dates, and returns the form to periods', () => {
+    const address = { view: 'cogs', mode: 'dates', date: '2026-05-04' }
+    expectRefused(
+      address,
+      'The COGS by report line view works with periods only. For balances on dates, choose the Inventory value view.'
+    )
+    expect(parse(address).choices).toMatchObject({ view: 'cogs', mode: 'periods', dates: ['2026-05-04'] })
+  })
+
   it('refuses an unknown or repeated view', () => {
-    expectRefused({ view: 'cogs' }, 'The page address has an unknown view.')
+    expectRefused({ view: 'sales' }, 'The page address has an unknown view.')
     expectRefused({ view: '' }, 'The page address has an unknown view.')
     expectRefused({ view: ['value', 'movement'] }, 'The page address has more than one view.')
   })

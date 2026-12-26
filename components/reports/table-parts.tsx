@@ -1,8 +1,7 @@
 // -----------------------------------------------------------------------------
 // Report Table Parts
 // -----------------------------------------------------------------------------
-// The pieces that the Inventory value and Movement tables share, so both look
-// and behave the same.
+// The pieces that the report tables share, so they all look and behave the same.
 //
 // How a missing dollar value looks:
 //   $0.00      a known value of zero
@@ -21,6 +20,9 @@ const SKU_CELL = 'md:sticky left-0 z-10 p-0 text-left'
 const NAME_CELL = 'md:sticky left-28 z-10 p-0 text-left border-r border-slate-200'
 const SKU_BOX = 'w-28 px-3 break-words'
 const NAME_BOX = 'w-52 px-3 break-words'
+// One fixed cell across both of them (w-80 is w-28 plus w-52)
+const WIDE_CELL = 'md:sticky left-0 z-10 p-0 text-left border-r border-slate-200'
+const WIDE_BOX = 'w-80 px-3 break-words'
 
 const HEAD_TEXT = 'text-xs font-semibold uppercase tracking-wide text-slate-500'
 export const NUMBER_CELL = 'px-3 py-2 text-right tabular-nums whitespace-nowrap'
@@ -79,6 +81,28 @@ export function ItemHeadings() {
   )
 }
 
+// The same two headings one row lower, with a wide heading above them
+export function ItemSubHeadings() {
+  return (
+    <>
+      <th scope="col" className={cn(SKU_CELL, HEAD_TEXT, 'bg-slate-50 border-b border-slate-200')}>
+        <div className={cn(SKU_BOX, 'py-2')}>SKU</div>
+      </th>
+      <th scope="col" className={cn(NAME_CELL, HEAD_TEXT, 'bg-slate-50 border-b')}>
+        <div className={cn(NAME_BOX, 'py-2')}>Name</div>
+      </th>
+    </>
+  )
+}
+
+export function WideHeading({ children }: { children: React.ReactNode }) {
+  return (
+    <th colSpan={2} scope="col" className={cn(WIDE_CELL, HEAD_TEXT, 'bg-slate-50')}>
+      <div className={cn(WIDE_BOX, 'pt-2')}>{children}</div>
+    </th>
+  )
+}
+
 // The name and dates of each period or date, above its own `span` columns
 export function ColumnHeadings({ columns, span }: { columns: ColumnHeading[]; span: number }) {
   return (
@@ -117,6 +141,20 @@ export function ItemCells({ sku, name, isFailed = false }: { sku: string; name: 
         <div className={cn(NAME_BOX, 'py-2')}>{name}</div>
       </th>
     </>
+  )
+}
+
+// One fixed cell in place of the SKU and name. `className` must set a solid
+// background.
+export function WideCell({ scope, className, children }: {
+  scope: 'row' | 'rowgroup'
+  className: string
+  children: React.ReactNode
+}) {
+  return (
+    <th colSpan={2} scope={scope} className={cn(WIDE_CELL, className)}>
+      <div className={cn(WIDE_BOX, 'py-2')}>{children}</div>
+    </th>
   )
 }
 

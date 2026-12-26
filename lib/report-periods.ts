@@ -9,8 +9,8 @@
 // an error message, and the page must then show no numbers.
 //
 // The address holds:
-//   view      value (default) or movement
-//   mode      periods (default) or dates. The Movement view only has periods.
+//   view      value (default), movement or cogs
+//   mode      periods (default) or dates. Only the value view has dates.
 //   type      day, week, month (default), quarter, year or custom
 //   compare   previous (default), earlier or choose
 //   count     1 to 12, default 2. Not used with "choose".
@@ -26,12 +26,18 @@
 import { formatDateOnly, validateCalendarDate } from './dates'
 import { MAX_PERIODS, type Period } from './reports'
 
-export const REPORT_VIEWS = ['value', 'movement'] as const
+export const REPORT_VIEWS = ['value', 'movement', 'cogs'] as const
 export const REPORT_MODES = ['periods', 'dates'] as const
 export const PERIOD_TYPES = ['day', 'week', 'month', 'quarter', 'year', 'custom'] as const
 export const COMPARISONS = ['previous', 'earlier', 'choose'] as const
 
 export type ReportView = (typeof REPORT_VIEWS)[number]
+// How each view is called in the form and in messages
+export const VIEW_NAMES: Record<ReportView, string> = {
+  value: 'Inventory value',
+  movement: 'Movement',
+  cogs: 'COGS by report line',
+}
 export type ReportMode = (typeof REPORT_MODES)[number]
 export type PeriodType = (typeof PERIOD_TYPES)[number]
 export type Comparison = (typeof COMPARISONS)[number]
@@ -288,10 +294,11 @@ export function parseReportSearch(params: RawSearchParams, today: string): {
   choices.compare = readOption('compare', COMPARISONS, choices.compare)
   choices.periods = defaultPeriods(choices.type, choices.compare, today)
 
-  // Movement happens during a period, so there is none on a single date. The
-  // form goes back to periods, and keeps the dates for the Inventory value view.
-  if (choices.view === 'movement' && choices.mode === 'dates') {
-    errors.push('The Movement view works with periods only. For balances on dates, choose the Inventory value view.')
+  // The other views show what happened during a period, so they have nothing for
+  // a single date. The form goes back to periods, and keeps the dates for the
+  // Inventory value view.
+  if (choices.view !== 'value' && choices.mode === 'dates') {
+    errors.push(`The ${VIEW_NAMES[choices.view]} view works with periods only. For balances on dates, choose the ${VIEW_NAMES.value} view.`)
     choices.mode = 'periods'
     choices.dates = readAll('date') ?? choices.dates
   }
