@@ -3,11 +3,12 @@
 // -----------------------------------------------------------------------------
 // This is the entry point of the app. It shows the login form.
 // If the user is already logged in, they get redirected to the right page
-// based on their role (admin → /dashboard, warehouse → /warehouse).
+// based on their role (see homeFor in lib/roles.ts).
 
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import LoginForm from '@/components/auth/login-form'
+import { homeFor, isUserRole } from '@/lib/roles'
 
 export const metadata = {
   title: 'Sign In — DL Inventory',
@@ -23,18 +24,18 @@ export default async function LoginPage() {
     // User is already logged in — look up their role and redirect
     const { data: profile } = await supabase
       .from('profiles')
-      .select('role')
+      .select('role, is_active')
       .eq('id', user.id)
       .single()
 
-    if (profile?.role === 'admin') {
-      redirect('/dashboard')
-    } else {
-      redirect('/warehouse')
+    // A deactivated accounting user has no page to go to, so they stay here.
+    // The same goes for a user whose profile cannot be read.
+    if (profile && isUserRole(profile.role) && (profile.role !== 'accounting' || profile.is_active)) {
+      redirect(homeFor(profile.role))
     }
   }
 
-  // No logged-in user — show the login page
+  // No logged-in user, or nowhere to send them — show the login page
   return (
     // Full-screen navy background
     <div className="min-h-screen bg-brand-navy flex items-center justify-center p-4">

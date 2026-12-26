@@ -5,12 +5,14 @@
 // -----------------------------------------------------------------------------
 // Lets admins view all user accounts, change roles, toggle active/inactive,
 // and create new users. Roles:
-//   admin     — full access: dashboard, inventory management, all settings
-//   warehouse — limited access: can log receives and ships
+//   admin      — full access: dashboard, inventory management, all settings
+//   warehouse  — limited access: can log receives and ships
+//   accounting — reports only: can view, export and save them, with costs
 // -----------------------------------------------------------------------------
 
 import { useState, useTransition } from 'react'
 import { updateUserRole, toggleUserArchived } from '@/app/(protected)/admin/actions'
+import { roleLabel, USER_ROLES, type UserRole } from '@/lib/roles'
 import { cn } from '@/lib/utils'
 import { UserPlus, CheckCircle, AlertCircle, X, Archive, RotateCcw } from 'lucide-react'
 
@@ -20,7 +22,7 @@ type Profile = {
   id: string
   email: string
   full_name: string | null
-  role: 'admin' | 'warehouse'
+  role: UserRole
   is_active: boolean
   archived: boolean
   created_at: string
@@ -80,7 +82,7 @@ export default function UserManager({ profiles, currentUserId }: Props) {
   const [newEmail, setNewEmail] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [newName, setNewName] = useState('')
-  const [newRole, setNewRole] = useState<'admin' | 'warehouse'>('warehouse')
+  const [newRole, setNewRole] = useState<UserRole>('warehouse')
   const [addingUser, setAddingUser] = useState(false)
 
   // Auto-dismiss toast after 4 seconds
@@ -89,19 +91,22 @@ export default function UserManager({ profiles, currentUserId }: Props) {
     setTimeout(() => setToast(null), 4000)
   }
 
-  // Toggle a user's role between 'admin' and 'warehouse'
-  function handleToggleRole(profile: Profile) {
-    const newRoleValue = profile.role === 'admin' ? 'warehouse' : 'admin'
-    const label = newRoleValue === 'admin' ? 'Promote' : 'Change'
-
-    if (!confirm(`${label} "${profile.full_name ?? profile.email}" to ${newRoleValue}?`)) return
+  // Change a user's role. The list always shows the role that is saved, so it
+  // goes back by itself if the admin cancels or the change fails.
+  function handleChangeRole(profile: Profile, role: UserRole) {
+    const name = profile.full_name ?? profile.email
+    if (!confirm(`Change the role of "${name}" from ${roleLabel(profile.role)} to ${roleLabel(role)}?`)) return
 
     startTransition(async () => {
-      const result = await updateUserRole(profile.id, newRoleValue)
-      if (result.error) {
-        showToast(result.error, 'error')
-      } else {
-        showToast(`${profile.full_name ?? profile.email} is now ${newRoleValue}.`, 'success')
+      try {
+        const result = await updateUserRole(profile.id, role)
+        if (result.error) {
+          showToast(result.error, 'error')
+        } else {
+          showToast(`The role of ${name} is now ${roleLabel(role)}.`, 'success')
+        }
+      } catch {
+        showToast('The role could not be changed. Please try again.', 'error')
       }
     })
   }
@@ -208,7 +213,7 @@ export default function UserManager({ profiles, currentUserId }: Props) {
   const sorted = [...filtered].sort((a, b) => {
     // Archived users go to the bottom
     if (a.archived !== b.archived) return a.archived ? 1 : -1
-    if (a.role !== b.role) return a.role === 'admin' ? -1 : 1
+    if ((a.role === 'admin') !== (b.role === 'admin')) return a.role === 'admin' ? -1 : 1
     const nameA = a.full_name ?? a.email
     const nameB = b.full_name ?? b.email
     return nameA.localeCompare(nameB)
@@ -324,12 +329,11 @@ export default function UserManager({ profiles, currentUserId }: Props) {
                 <label className="block text-sm font-medium text-slate-700 mb-1">Role</label>
                 <select
                   value={newRole}
-                  onChange={(e) => setNewRole(e.target.value as 'admin' | 'warehouse')}
+                  onChange={(e) => setNewRole(e.target.value as UserRole)}
                   className="w-full h-9 rounded-lg border border-slate-200 px-3 text-sm bg-white
                              focus:outline-none focus:border-brand-navy focus:ring-2 focus:ring-brand-navy/20"
                 >
-                  <option value="warehouse">Warehouse</option>
-                  <option value="admin">Admin</option>
+                  {USER_ROLES.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
                 </select>
               </div>
 
@@ -412,12 +416,12 @@ export default function UserManager({ profiles, currentUserId }: Props) {
                     {/* Role badge */}
                     <td className="px-4 py-3 text-center">
                       <span className={cn(
-                        'inline-block text-xs font-medium px-2.5 py-0.5 rounded-full capitalize',
+                        'inline-block text-xs font-medium px-2.5 py-0.5 rounded-full',
                         profile.role === 'admin'
                           ? 'bg-brand-orange/15 text-brand-orange'
                           : 'bg-slate-100 text-slate-600'
                       )}>
-                        {profile.role}
+                        {roleLabel(profile.role)}
                       </span>
                     </td>
 
@@ -454,25 +458,24 @@ export default function UserManager({ profiles, currentUserId }: Props) {
                       )}
                     </td>
 
-                    {/* Actions: role toggle + archive/restore */}
+                    {/* Actions: role list + archive/restore */}
                     <td className="px-4 py-3 text-right">
                       {isSelf ? (
                         <span className="text-xs text-slate-300">&mdash;</span>
                       ) : (
                         <div className="flex items-center justify-end gap-2">
-                          {/* Role toggle button */}
-                          <button
-                            onClick={() => handleToggleRole(profile)}
+                          {/* List of roles */}
+                          <select
+                            value={profile.role}
+                            onChange={(e) => handleChangeRole(profile, e.target.value as UserRole)}
                             disabled={isPending}
-                            className={cn(
-                              'text-xs font-medium px-3 py-1 rounded-lg border transition-colors disabled:opacity-50',
-                              profile.role === 'admin'
-                                ? 'border-slate-200 text-slate-600 hover:border-red-300 hover:text-red-600 hover:bg-red-50'
-                                : 'border-slate-200 text-slate-600 hover:border-brand-navy hover:text-brand-navy hover:bg-brand-navy/5'
-                            )}
+                            aria-label={`Role of ${profile.full_name ?? profile.email}`}
+                            className="h-7 rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-slate-600
+                                       focus:outline-none focus:border-brand-navy focus:ring-2 focus:ring-brand-navy/20
+                                       disabled:opacity-50"
                           >
-                            {profile.role === 'admin' ? 'Make Warehouse' : 'Make Admin'}
-                          </button>
+                            {USER_ROLES.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+                          </select>
 
                           {/* Archive or Restore button */}
                           {isArchived ? (
@@ -510,6 +513,8 @@ export default function UserManager({ profiles, currentUserId }: Props) {
         <strong>Admin</strong> — full access to all pages and settings.
         &nbsp;&nbsp;
         <strong>Warehouse</strong> — can only view stock and log receives/ships.
+        &nbsp;&nbsp;
+        <strong>Accounting</strong> — can only view, export and save reports, with costs.
         &nbsp;&nbsp;
         <strong>Inactive</strong> — user cannot log in but their history is preserved.
         &nbsp;&nbsp;

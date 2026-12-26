@@ -1,12 +1,12 @@
 // -----------------------------------------------------------------------------
 // Load Report Data (server only)
 // -----------------------------------------------------------------------------
-// Reads everything the calculation in lib/reports.ts needs. Active admins only:
-// the role is checked here, and the database's own access rules refuse cost
-// rows to anyone else. This file only reads.
+// Reads everything the calculation in lib/reports.ts needs. Active admins and
+// accounting users only: the role is checked here, and the database's own access
+// rules refuse cost rows to anyone else. This file only reads.
 // -----------------------------------------------------------------------------
 
-import { requireActiveAdmin } from '@/lib/auth'
+import { requireReportUser } from '@/lib/auth'
 import type { CostChange, ReceiptCost } from '@/lib/costs'
 import { fetchAllRows, PAGE_SIZE } from '@/lib/fetch-all'
 import { parseDescription } from '@/lib/item-description'
@@ -45,7 +45,7 @@ const inOrder = <T extends Named>(rows: T[]) =>
 // right and be wrong, so the page must then show no numbers at all.
 export async function loadReportData(): Promise<ReportData | null> {
   // Outside the "try", so that sending someone away is not taken for a failure
-  await requireActiveAdmin()
+  await requireReportUser()
   const supabase = await createClient()
 
   // Every row of a table whose rows have an id

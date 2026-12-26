@@ -14,7 +14,7 @@
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { revalidatePath } from 'next/cache'
-import { requireAuth } from '@/lib/auth'
+import { requireWarehouseUser } from '@/lib/auth'
 import { getItemsToAlert, markAlertsSent, sendAlertEmail } from '@/lib/alerts'
 import { validateTransactionDate } from '@/lib/dates'
 import { parseCostInput } from '@/lib/costs'
@@ -45,7 +45,7 @@ export async function receiveInventory(data: {
   notes: string
   transactionDate: string
 }): Promise<{ transactionId: string | null; error: string | null }> {
-  const profile = await requireAuth()
+  const profile = await requireWarehouseUser()
   const supabase = await createClient()
 
   // Re-check the date on the server. The form blocks future dates too, but a
@@ -172,7 +172,7 @@ export async function batchReceiveInventory(data: {
   notes: string
   transactionDate: string
 }): Promise<ReceiveResult> {
-  const profile = await requireAuth()
+  const profile = await requireWarehouseUser()
   const supabase = await createClient()
 
   // Re-check the date on the server (see receiveInventory above).
@@ -224,7 +224,7 @@ function isPriceMode(value: unknown): value is PriceMode {
 export async function getReceivingSets(): Promise<
   { sets: ReceivingSet[]; errorCode: null } | { sets: null; errorCode: ReceiveErrorCode }
 > {
-  const profile = await requireAuth()
+  const profile = await requireWarehouseUser()
   if (profile.role !== 'admin' || !profile.is_active) {
     return { sets: null, errorCode: 'price_not_allowed' }
   }
@@ -249,7 +249,7 @@ export async function receiveSet(data: {
   note: string
   transactionDate: string
 }): Promise<ReceiveResult> {
-  const profile = await requireAuth()
+  const profile = await requireWarehouseUser()
   if (profile.role !== 'admin' || !profile.is_active) {
     return { error: 'Only admins can receive a set.', errorCode: 'price_not_allowed' }
   }
@@ -314,7 +314,7 @@ export async function receiveSet(data: {
 // were created within the last 5 minutes (safety check beyond the UI timer).
 
 export async function undoTransaction(transactionId: string): Promise<{ error: string | null }> {
-  const profile = await requireAuth()
+  const profile = await requireWarehouseUser()
   const supabase = await createClient()
 
   const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000).toISOString()
@@ -376,7 +376,7 @@ export async function shipKits(data: {
   notes: string
   transactionDate: string
 }): Promise<{ error: string | null; errorCode?: MovementErrorCode }> {
-  const profile = await requireAuth()
+  const profile = await requireWarehouseUser()
   const supabase = await createClient()
 
   // Re-check the date on the server (see receiveInventory above).
@@ -459,7 +459,7 @@ export async function shipKitPartial(data: {
   notes: string
   transactionDate: string
 }): Promise<{ error: string | null; errorCode?: MovementErrorCode }> {
-  const profile = await requireAuth()
+  const profile = await requireWarehouseUser()
   const supabase = await createClient()
 
   // Re-check the date on the server (see receiveInventory above).
@@ -536,7 +536,7 @@ export async function shipIndividualItem(data: {
   notes: string
   transactionDate: string
 }): Promise<{ transactionId: string | null; error: string | null; errorCode?: MovementErrorCode }> {
-  const profile = await requireAuth()
+  const profile = await requireWarehouseUser()
   const supabase = await createClient()
 
   // Re-check the date on the server (see receiveInventory above).

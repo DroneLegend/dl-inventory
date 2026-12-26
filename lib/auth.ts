@@ -5,14 +5,15 @@
 // Use these in server components and server actions.
 
 import { createClient } from '@/lib/supabase/server'
-import { redirect } from 'next/navigation'
+import { homeFor, type UserRole } from '@/lib/roles'
+import { notFound, redirect } from 'next/navigation'
 
 // The shape of a user profile from the database
 export type UserProfile = {
   id: string
   email: string
   full_name: string | null
-  role: 'admin' | 'warehouse'
+  role: UserRole
   is_active: boolean
   created_at: string
   updated_at: string
@@ -53,13 +54,13 @@ export async function requireAuth(): Promise<UserProfile> {
 }
 
 // Gets the current user's profile and redirects if they are not an admin.
+// Everyone else goes to the page of their own role.
 // Use this in admin-only server components.
 export async function requireAdmin(): Promise<UserProfile> {
   const profile = await requireAuth()
 
   if (profile.role !== 'admin') {
-    // Warehouse users who try to access admin pages get sent to their home
-    redirect('/warehouse')
+    redirect(homeFor(profile.role))
   }
 
   return profile
@@ -72,6 +73,38 @@ export async function requireActiveAdmin(): Promise<UserProfile> {
 
   if (!profile.is_active) {
     redirect('/warehouse')
+  }
+
+  return profile
+}
+
+// For the reports: an active admin or an active accounting user.
+// This matches can_view_reports() in the database.
+export async function requireReportUser(): Promise<UserProfile> {
+  const profile = await requireAuth()
+
+  if (profile.role !== 'admin' && profile.role !== 'accounting') {
+    redirect(homeFor(profile.role))
+  }
+
+  if (!profile.is_active) {
+    // The Reports page is the home of an accounting user, so sending them
+    // anywhere could bring them back here again and again
+    if (profile.role === 'accounting') notFound()
+    redirect('/warehouse')
+  }
+
+  return profile
+}
+
+// For the Warehouse page and its forms: an admin or a warehouse user.
+// Whether the user is active is not checked here. The database refuses new
+// movements from a deactivated user, see can_log_movements() there.
+export async function requireWarehouseUser(): Promise<UserProfile> {
+  const profile = await requireAuth()
+
+  if (profile.role !== 'admin' && profile.role !== 'warehouse') {
+    redirect(homeFor(profile.role))
   }
 
   return profile

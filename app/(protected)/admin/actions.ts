@@ -11,6 +11,7 @@
 import { createClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { requireAdmin } from '@/lib/auth'
+import { isUserRole, type UserRole } from '@/lib/roles'
 
 
 // =============================================================================
@@ -159,20 +160,26 @@ export async function toggleUserArchived(
   return { error: null }
 }
 
-// Change a user's role between 'admin' and 'warehouse'
+// Change a user's role. The browser can send anything, so the role is checked
+// here, and nobody can change their own.
 export async function updateUserRole(
   profileId: string,
-  role: 'admin' | 'warehouse'
+  role: UserRole
 ): Promise<{ error: string | null }> {
-  await requireAdmin()
+  const admin = await requireAdmin()
+  if (!isUserRole(role)) return { error: 'This role does not exist. Nothing was changed.' }
+  if (profileId === admin.id) return { error: 'You cannot change your own role.' }
   const supabase = await createClient()
 
-  const { error } = await supabase
+  // .select() returns the changed rows, so we can tell if nothing was changed
+  const { data, error } = await supabase
     .from('profiles')
     .update({ role })
     .eq('id', profileId)
+    .select('id')
 
   if (error) return { error: error.message }
+  if (data.length === 0) return { error: 'The role was not changed. Reload the page and try again.' }
 
   revalidatePath('/users')
   return { error: null }

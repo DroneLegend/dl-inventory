@@ -6,7 +6,7 @@
 // to the client-side WarehouseUI component which handles all interactivity.
 // -----------------------------------------------------------------------------
 
-import { requireAuth } from '@/lib/auth'
+import { requireWarehouseUser } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
 import WarehouseUI from '@/components/warehouse/warehouse-ui'
 
@@ -15,8 +15,8 @@ export const metadata = {
 }
 
 export default async function WarehousePage() {
-  // requireAuth() verifies the user is logged in (any role can access this page)
-  const profile = await requireAuth()
+  // requireWarehouseUser() lets in admins and warehouse users
+  const profile = await requireWarehouseUser()
 
   const supabase = await createClient()
 

@@ -1,14 +1,15 @@
 // -----------------------------------------------------------------------------
 // Reports Page
 // -----------------------------------------------------------------------------
-// Compares inventory between periods or dates. Active admins only.
+// Compares inventory between periods or dates. Active admins and
+// accounting users only.
 //
 // Every choice lives in the page address, so reload, the Back button and a
 // bookmark work. This page only reads data, in lib/report-run.ts. If the choices
 // are not valid or anything fails to load, it shows a message and no numbers.
 //
 // Two addresses lead to a complete one, which then shows the report:
-//   /reports              the default saved report of this admin, if there is one
+//   /reports              the default saved report of this user, if there is one
 //   /reports?saved=<id>   that saved report, with its periods for today
 // -----------------------------------------------------------------------------
 
@@ -21,12 +22,12 @@ import PeriodPicker from '@/components/reports/period-picker'
 import SaveReport from '@/components/reports/save-report'
 import SavedReports from '@/components/reports/saved-reports'
 import type { FormatAmount, SortLink } from '@/components/reports/table-parts'
-import { requireActiveAdmin } from '@/lib/auth'
+import { requireReportUser } from '@/lib/auth'
 import { todayInEastern } from '@/lib/dates'
 import { formatDollars, type DollarDecimals } from '@/lib/inventory-value'
 import { layoutOf } from '@/lib/report-columns'
 import type { FinishedReport } from '@/lib/report-export'
-import type { ReportLinks } from '@/lib/report-links'
+import { NO_REPORT_LINKS, type ReportLinks } from '@/lib/report-links'
 import { roundingNote } from '@/lib/report-notes'
 import { buildExportHref, buildPrintHref, buildReportsHref, choicesToQuery, type RawSearchParams, type ReportChoices } from '@/lib/report-periods'
 import { runReport } from '@/lib/report-run'
@@ -71,8 +72,8 @@ function ReportTable({ report, links, choices, savedId, runAt, decimals }: {
 }
 
 export default async function ReportsPage({ searchParams }: { searchParams: RawSearchParams }) {
-  // Only active admins can view this page
-  const profile = await requireActiveAdmin()
+  // Only active admins and accounting users can view this page
+  const profile = await requireReportUser()
   const today = todayInEastern()
 
   // Does the address open a saved report?
@@ -87,6 +88,8 @@ export default async function ReportsPage({ searchParams }: { searchParams: RawS
   // Read the choices from the page address, and run the report
   const run = await runReport(searchParams, today, settings, problems)
   const { choices, options } = run
+  // The Transactions page is for admins only, so nobody else gets links to it
+  const links = profile.role === 'admin' && run.report ? run.links : NO_REPORT_LINKS
   const rounded = run.report && roundingNote(run.report, settings.decimals)
 
   return (
@@ -152,7 +155,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: RawS
             </p>
           )}
           <ReportTable
-            report={run.report} links={run.links} choices={choices} savedId={savedId} runAt={run.runAt}
+            report={run.report} links={links} choices={choices} savedId={savedId} runAt={run.runAt}
             decimals={settings.decimals}
           />
           {rounded !== null && <p className="text-sm text-slate-600">{rounded}</p>}

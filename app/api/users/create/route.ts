@@ -7,6 +7,7 @@
 // -----------------------------------------------------------------------------
 
 import { NextRequest, NextResponse } from 'next/server'
+import { isUserRole, USER_ROLES } from '@/lib/roles'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { createClient } from '@/lib/supabase/server'
 
@@ -46,9 +47,9 @@ export async function POST(request: NextRequest) {
     )
   }
 
-  if (role !== 'admin' && role !== 'warehouse') {
+  if (!isUserRole(role)) {
     return NextResponse.json(
-      { error: 'Role must be "admin" or "warehouse".' },
+      { error: `Role must be one of: ${USER_ROLES.map(({ value }) => value).join(', ')}.` },
       { status: 400 }
     )
   }

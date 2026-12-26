@@ -2,8 +2,8 @@
 // Export a Report
 // -----------------------------------------------------------------------------
 // Downloads the report as an Excel or CSV file. The address has the same values
-// as the Reports page, plus format=xlsx or format=csv. Active admins only. It
-// only reads data.
+// as the Reports page, plus format=xlsx or format=csv. Active admins and
+// accounting users only. It only reads data.
 //
 // With saved=<id>, the file also has the name of that saved report.
 //
@@ -11,7 +11,7 @@
 // -----------------------------------------------------------------------------
 
 import type { NextRequest } from 'next/server'
-import { requireActiveAdmin } from '@/lib/auth'
+import { requireReportUser } from '@/lib/auth'
 import { writeCsv } from '@/lib/report-csv'
 import { buildReportExport, exportFileName } from '@/lib/report-export'
 import { prepareReport } from '@/lib/report-output'
@@ -19,7 +19,7 @@ import { toRawParams } from '@/lib/report-periods'
 import { writeXlsx } from '@/lib/report-xlsx'
 
 // Always work it out again, and never keep a copy: the numbers change, and only
-// admins may see them
+// admins and accounting users may see them
 export const dynamic = 'force-dynamic'
 const NO_STORE = { 'Cache-Control': 'no-store' }
 
@@ -37,7 +37,7 @@ function refuse(status: 400 | 500, messages: string[]): Response {
 
 export async function GET(request: NextRequest) {
   // Sends everyone else away before anything is read
-  const profile = await requireActiveAdmin()
+  const profile = await requireReportUser()
 
   const search = request.nextUrl.searchParams
   const formats = search.getAll('format')

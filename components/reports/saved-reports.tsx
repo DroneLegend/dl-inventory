@@ -3,7 +3,7 @@
 // -----------------------------------------------------------------------------
 // Saved Reports
 // -----------------------------------------------------------------------------
-// The list of saved reports above the report form: the admin's own first, then
+// The list of saved reports above the report form: the user's own first, then
 // those that others share. A name opens the report. Only the owner can rename,
 // share or delete a report; the server checks this again.
 // -----------------------------------------------------------------------------
@@ -68,13 +68,13 @@ export default function SavedReports({ reports, error, defaultId, openId, plainH
   }
 
   function handleShare({ id, name, isShared }: SavedReportRow) {
-    if (isShared && !confirm(`Make "${name}" private? Other admins can no longer open it.`)) return
+    if (isShared && !confirm(`Make "${name}" private? Other users can no longer open it.`)) return
     run(() => setReportShared(id, !isShared), () =>
-      isShared ? `"${name}" is private now.` : `"${name}" is shared with all admins now.`)
+      isShared ? `"${name}" is private now.` : `"${name}" is shared with all admins and accounting users now.`)
   }
 
   function handleDelete({ id, name, isShared }: SavedReportRow) {
-    const warning = isShared ? ' It is shared, so other admins can no longer open it either.' : ''
+    const warning = isShared ? ' It is shared, so other users can no longer open it either.' : ''
     if (!confirm(`Delete "${name}"?${warning} This cannot be undone.`)) return
     run(() => deleteReport(id), () => {
       // The report stays on the screen, but without the name that is gone

@@ -3,7 +3,7 @@
 // -----------------------------------------------------------------------------
 // The report on its own, without the menu and the form, for paper or a PDF. The
 // address has the same values as the Reports page, and items=yes to show the items
-// of the COGS view. Active admins only.
+// of the COGS view. Active admins and accounting users only.
 //
 // It shows the rows of the export, so it always holds the same as the Excel
 // file. This page only reads data. It is outside the (protected) folder because
@@ -15,7 +15,7 @@ import type { Metadata } from 'next'
 import { redirect } from 'next/navigation'
 import PrintButton from '@/components/reports/print-button'
 import PrintReport from '@/components/reports/print-report'
-import { requireActiveAdmin } from '@/lib/auth'
+import { requireReportUser } from '@/lib/auth'
 import { buildReportExport, exportTitle } from '@/lib/report-export'
 import { roundingNote } from '@/lib/report-notes'
 import { prepareReport } from '@/lib/report-output'
@@ -24,7 +24,7 @@ import { buildPrintLayout, readShowItems } from '@/lib/report-print'
 import './print.css'
 
 // Always work it out again, and never keep a copy: the numbers change, and only
-// admins may see them
+// admins and accounting users may see them
 export const dynamic = 'force-dynamic'
 
 type Props = { searchParams: RawSearchParams }
@@ -33,7 +33,7 @@ type Props = { searchParams: RawSearchParams }
 // request. It compares text, so the address goes in as text.
 const prepare = cache(async (query: string) => {
   // Sends everyone else away before anything is read
-  const profile = await requireActiveAdmin()
+  const profile = await requireReportUser()
   const params = toRawParams(new URLSearchParams(query))
   return prepareReport(params, profile.id, readShowItems(params).errors)
 })

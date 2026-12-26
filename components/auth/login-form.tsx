@@ -8,6 +8,7 @@
 
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { homeFor, isUserRole } from '@/lib/roles'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -79,13 +80,16 @@ export default function LoginForm() {
       return
     }
 
-    // Redirect based on role
-    console.log('[Login] Redirecting to:', profile.role === 'admin' ? '/dashboard' : '/warehouse')
-    if (profile.role === 'admin') {
-      router.push('/dashboard')
-    } else {
-      router.push('/warehouse')
+    if (!isUserRole(profile.role)) {
+      setError('This user has a role that the app does not know.')
+      setLoading(false)
+      return
     }
+
+    // Redirect based on role
+    const home = homeFor(profile.role)
+    console.log('[Login] Redirecting to:', home)
+    router.push(home)
   }
 
   return (

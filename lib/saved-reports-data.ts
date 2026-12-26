@@ -1,9 +1,9 @@
 // -----------------------------------------------------------------------------
 // Load Saved Reports (server only)
 // -----------------------------------------------------------------------------
-// Reads the saved reports that an admin can open, and which one is their
+// Reads the saved reports that a user can open, and which one is their
 // default. The database's own access rules decide which rows arrive here: the
-// admin's own reports and those that others share. This file only reads.
+// user's own reports and those that others share. This file only reads.
 // -----------------------------------------------------------------------------
 
 import { fetchAllRows, PAGE_SIZE } from '@/lib/fetch-all'
@@ -26,7 +26,7 @@ const NO_TABLE = ['PGRST205', '42P01']
 const NOT_INSTALLED =
   'Saved reports do not work yet, because migration 013_saved_reports.sql has not been run in Supabase. The reports themselves still work.'
 
-// `userId` is the signed-in admin, from requireActiveAdmin()
+// `userId` is the signed-in user, from requireReportUser()
 export async function loadSavedReports(userId: string): Promise<
   { list: SavedReportList; error: null } | { list: null; error: string }
 > {
@@ -62,9 +62,10 @@ export async function loadSavedReports(userId: string): Promise<
       savedOn: row.saved_on,
       isShared: row.is_shared,
       isOwn: row.created_by === userId,
-      ownerName: row.owner?.full_name?.trim() || row.owner?.email || 'Another admin',
+      // An accounting user cannot read the profiles of others, so there is no name
+      ownerName: row.owner?.full_name?.trim() || row.owner?.email || 'Another user',
     }))
-    // The admin's own reports first, each part by name
+    // The user's own reports first, each part by name
     reports.sort((a, b) => Number(b.isOwn) - Number(a.isOwn) || a.name.localeCompare(b.name) || (a.id < b.id ? -1 : 1))
     return { list: { reports, defaultId: defaults.data?.report_id ?? null }, error: null }
   } catch (error) {

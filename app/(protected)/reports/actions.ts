@@ -3,15 +3,16 @@
 // -----------------------------------------------------------------------------
 // Saved Report Actions
 // -----------------------------------------------------------------------------
-// Everything that can be changed about saved reports. Active admins only: each
-// action checks this here, and the database refuses anyone else as well.
+// Everything that can be changed about saved reports. Active admins
+// and accounting users only: each action checks this here, and the database
+// refuses anyone else as well.
 //
-// Nothing from the browser is trusted. The owner is always the signed-in admin,
+// Nothing from the browser is trusted. The owner is always the signed-in user,
 // and the choices of a report are read and written again before they are saved.
 // -----------------------------------------------------------------------------
 
 import { revalidatePath } from 'next/cache'
-import { requireActiveAdmin } from '@/lib/auth'
+import { requireReportUser } from '@/lib/auth'
 import { isFutureInEastern, todayInEastern, validateCalendarDate } from '@/lib/dates'
 import { checkQuery, checkReportName, copyName, hrefForToday, NOT_AVAILABLE } from '@/lib/saved-reports'
 import { createClient } from '@/lib/supabase/server'
@@ -41,7 +42,7 @@ const isId = (id: unknown): id is string =>
 const explain = (error: { code: string; message: string }) =>
   error.code === '23505' ? 'You already have a saved report with that name.' : error.message
 
-// The names of the admin's own reports, without that of `exceptId`
+// The names of the user's own reports, without that of `exceptId`
 async function loadOwnNames(supabase: Supabase, userId: string, exceptId: string | null) {
   const { data, error } = await supabase.from('saved_reports').select('id, name').eq('created_by', userId)
   if (error) return { names: null, error: error.message }
@@ -58,12 +59,12 @@ function readReport(query: unknown, runOn: unknown) {
   return { error: null, query: checked.query, canMove: checked.canMove, savedOn: date }
 }
 
-// Change one of the admin's own reports. .select() returns the changed rows, so
+// Change one of the user's own reports. .select() returns the changed rows, so
 // we can tell if nothing was changed.
 async function changeOwnReport(
   id: string, changes: { name: string } | { is_shared: boolean } | { query: string; is_relative: boolean; saved_on: string }
 ): Promise<Result> {
-  const profile = await requireActiveAdmin()
+  const profile = await requireReportUser()
   const supabase = await createClient()
   const { data, error } = await supabase
     .from('saved_reports').update(changes).eq('id', id).eq('created_by', profile.id).select('id')
@@ -74,7 +75,7 @@ async function changeOwnReport(
 }
 
 async function saveDefault(supabase: Supabase, userId: string, reportId: string): Promise<Result> {
-  // Each admin has one row, so this adds it or replaces the report in it
+  // Each user has one row, so this adds it or replaces the report in it
   const { data, error } = await supabase
     .from('saved_report_defaults')
     .upsert({ user_id: userId, report_id: reportId }, { onConflict: 'user_id' })
@@ -87,7 +88,7 @@ async function saveDefault(supabase: Supabase, userId: string, reportId: string)
 
 // `href` opens the new report. It is also there when only setting the default failed.
 export async function saveReport(input: NewReport): Promise<Result & { href: string | null }> {
-  const profile = await requireActiveAdmin()
+  const profile = await requireReportUser()
   const refuse = (error: string) => ({ error, href: null })
   if (typeof input?.name !== 'string') return refuse(BAD_REQUEST)
   if ([input.isRelative, input.isShared, input.isDefault].some((value) => typeof value !== 'boolean')) {
@@ -130,7 +131,7 @@ export async function saveReport(input: NewReport): Promise<Result & { href: str
 // Replace the choices of a report. Its name and sharing stay, and a report with
 // fixed periods keeps fixed periods.
 export async function updateReport(id: string, query: string, runOn: string): Promise<Result> {
-  const profile = await requireActiveAdmin()
+  const profile = await requireReportUser()
   if (!isId(id)) return { error: NOT_YOURS }
   const report = readReport(query, runOn)
   if (report.error !== null) return { error: report.error }
@@ -146,9 +147,9 @@ export async function updateReport(id: string, query: string, runOn: string): Pr
   })
 }
 
-// Copy an own or shared report. The copy is private and belongs to the admin.
+// Copy an own or shared report. The copy is private and belongs to the user.
 export async function copyReport(id: string): Promise<Result & { name: string | null }> {
-  const profile = await requireActiveAdmin()
+  const profile = await requireReportUser()
   const refuse = (error: string) => ({ error, name: null })
   if (!isId(id)) return refuse(NOT_AVAILABLE)
 
@@ -185,7 +186,7 @@ export async function copyReport(id: string): Promise<Result & { name: string | 
 // ---- Rename, share and delete ------------------------------------------------
 
 export async function renameReport(id: string, name: string): Promise<Result> {
-  const profile = await requireActiveAdmin()
+  const profile = await requireReportUser()
   if (!isId(id)) return { error: NOT_YOURS }
   if (typeof name !== 'string') return { error: BAD_REQUEST }
 
@@ -197,14 +198,14 @@ export async function renameReport(id: string, name: string): Promise<Result> {
 }
 
 export async function setReportShared(id: string, isShared: boolean): Promise<Result> {
-  await requireActiveAdmin()
+  await requireReportUser()
   if (!isId(id)) return { error: NOT_YOURS }
   if (typeof isShared !== 'boolean') return { error: BAD_REQUEST }
   return changeOwnReport(id, { is_shared: isShared })
 }
 
 export async function deleteReport(id: string): Promise<Result> {
-  const profile = await requireActiveAdmin()
+  const profile = await requireReportUser()
   if (!isId(id)) return { error: NOT_YOURS }
   const supabase = await createClient()
   const { data, error } = await supabase
@@ -218,10 +219,10 @@ export async function deleteReport(id: string): Promise<Result> {
 // ---- Default -----------------------------------------------------------------
 
 export async function setDefaultReport(id: string): Promise<Result> {
-  const profile = await requireActiveAdmin()
+  const profile = await requireReportUser()
   if (!isId(id)) return { error: NOT_AVAILABLE }
 
-  // Only a report that this admin can open. The database checks this as well.
+  // Only a report that this user can open. The database checks this as well.
   const supabase = await createClient()
   const { data, error } = await supabase.from('saved_reports').select('id').eq('id', id).maybeSingle()
   if (error) return { error: error.message }
@@ -235,7 +236,7 @@ export async function setDefaultReport(id: string): Promise<Result> {
 // `id` is the report that should no longer be the default, or null for whichever
 // it is. If another page already chose a different one, that one stays.
 export async function removeDefaultReport(id: string | null): Promise<Result> {
-  const profile = await requireActiveAdmin()
+  const profile = await requireReportUser()
   if (id !== null && !isId(id)) return { error: BAD_REQUEST }
   const supabase = await createClient()
   let request = supabase.from('saved_report_defaults').delete().eq('user_id', profile.id)

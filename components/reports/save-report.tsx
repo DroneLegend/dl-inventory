@@ -115,7 +115,7 @@ export default function SaveReport({ query, runOn, canMove, ownNames, saved }: P
             onChange={(isShared) => change({ isShared })}
             options={[
               { value: false, label: 'Private', hint: 'Only you can open it.' },
-              { value: true, label: 'Shared', hint: 'All admins can open it. Only you can change it.' },
+              { value: true, label: 'Shared', hint: 'All admins and accounting users can open it. Only you can change it.' },
             ]}
           />
 

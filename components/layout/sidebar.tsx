@@ -4,7 +4,7 @@
 // Sidebar Navigation Component
 // -----------------------------------------------------------------------------
 // The left-side navigation bar shown on all protected pages.
-// Shows different menu items depending on whether the user is admin or warehouse.
+// Shows different menu items for each role.
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
@@ -21,6 +21,7 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { UserProfile } from '@/lib/auth'
+import { roleLabel, type UserRole } from '@/lib/roles'
 
 // Defines what a navigation item looks like
 type NavItem = {
@@ -48,6 +49,17 @@ const warehouseNav: NavItem[] = [
   { label: 'Transactions', href: '/transactions', icon: ArrowLeftRight },
 ]
 
+// Navigation items shown to ACCOUNTING users (reports only)
+const accountingNav: NavItem[] = [
+  { label: 'Reports',      href: '/reports',      icon: ChartColumn },
+]
+
+const navByRole: Record<UserRole, NavItem[]> = {
+  admin: adminNav,
+  warehouse: warehouseNav,
+  accounting: accountingNav,
+}
+
 type SidebarProps = {
   profile: UserProfile
 }
@@ -57,7 +69,7 @@ export default function Sidebar({ profile }: SidebarProps) {
   const pathname = usePathname()
 
   // Pick the right nav items based on the user's role
-  const navItems = profile.role === 'admin' ? adminNav : warehouseNav
+  const navItems = navByRole[profile.role]
 
   return (
     <aside className="w-60 min-h-screen bg-brand-navy flex flex-col border-r border-white/10 shrink-0">
@@ -124,12 +136,12 @@ export default function Sidebar({ profile }: SidebarProps) {
             </p>
             {/* Role badge */}
             <span className={cn(
-              'text-xs px-1.5 py-0.5 rounded font-medium capitalize',
+              'text-xs px-1.5 py-0.5 rounded font-medium',
               profile.role === 'admin'
                 ? 'bg-brand-orange/20 text-brand-orange'
                 : 'bg-slate-700 text-slate-300'
             )}>
-              {profile.role}
+              {roleLabel(profile.role)}
             </span>
           </div>
         </div>

@@ -9,6 +9,7 @@ import { MOVEMENT_COLUMNS } from './movement-view'
 import { buildReport } from './report-build'
 import type { ReportData } from './report-data'
 import { buildFilterOptions } from './report-filters'
+import { NO_REPORT_LINKS } from './report-links'
 import { parseReportSearch, type RawSearchParams } from './report-periods'
 import { buildPeriodReports, type ReportTransaction } from './reports'
 import {
@@ -276,4 +277,14 @@ describe('the report line filter', () => {
     expect(reportLineCondition('samples', DATA)).toBeNull()
     expect(reportLineCondition('Unclassified', { kitTypes: [], reasons: [] })).not.toBeNull()
   })
+})
+
+it('has no links at all for a user who cannot open the Transaction Log', () => {
+  const every = [
+    NO_REPORT_LINKS.balance(A, 0),
+    ...MOVEMENT_COLUMNS.map(({ key }) => NO_REPORT_LINKS.movement(A, key, 0)),
+    ...(['shipments', 'adjustments', 'costChange'] as const).flatMap((section) =>
+      [A, null].map((itemId) => NO_REPORT_LINKS.cogs(section, 'STEM', itemId, 0))),
+  ]
+  expect(every.every((href) => href === null)).toBe(true)
 })

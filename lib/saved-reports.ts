@@ -40,14 +40,14 @@ export type SavedReport = {
   isRelative: boolean // true: the periods move forward with the calendar
   savedOn: string // the Eastern date on which the periods in `query` were chosen
   isShared: boolean
-  isOwn: boolean // does it belong to the admin who is looking?
+  isOwn: boolean // does it belong to the user who is looking?
   ownerName: string
 }
 
-// Everything this admin can open
+// Everything this user can open
 export type SavedReportList = {
   reports: SavedReport[]
-  defaultId: string | null // may be a report that this admin can no longer open
+  defaultId: string | null // may be a report that this user can no longer open
 }
 
 // The same words for every reason, so nobody learns that a report exists
@@ -63,7 +63,7 @@ const MAX_QUERY_LENGTH = 8000
 // Counts a character such as "é" or an emoji the way the database does
 const lengthOf = (text: string) => Array.from(text).length
 
-// Returns what is wrong with a name, or null. `otherNames` are those of the same admin.
+// Returns what is wrong with a name, or null. `otherNames` are those of the same user.
 export function checkReportName(name: string, otherNames: string[]): string | null {
   if (!name.trim()) return 'Type a name for the report.'
   if (lengthOf(name.trim()) > MAX_NAME_LENGTH) return `The name can have at most ${MAX_NAME_LENGTH} characters.`

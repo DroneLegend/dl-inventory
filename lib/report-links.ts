@@ -37,6 +37,13 @@ export type ReportLinks = {
   cogs: (section: SectionKey, line: string, itemId: string | null, periodIndex: number) => string | null
 }
 
+// For a user who cannot open the Transaction Log: no number is a link
+export const NO_REPORT_LINKS: ReportLinks = {
+  balance: () => null,
+  movement: () => null,
+  cogs: () => null,
+}
+
 const COGS_TYPES = { shipments: 'consume', adjustments: 'adjust' } as const
 
 export function buildReportLinks({ transactions, lists, itemIds, ranges }: {

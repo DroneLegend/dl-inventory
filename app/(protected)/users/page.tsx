@@ -3,7 +3,7 @@
 // -----------------------------------------------------------------------------
 // Shows all registered user accounts and lets admins change their roles.
 // Admins have full system access; warehouse users can only see stock and
-// log receives/shipments.
+// log receives/shipments; accounting users can only see, export and save reports.
 // -----------------------------------------------------------------------------
 
 import { requireAdmin } from '@/lib/auth'
@@ -34,11 +34,11 @@ export default async function UsersPage() {
       <div>
         <h2 className="text-2xl font-bold text-slate-800">Users</h2>
         <p className="text-slate-500 mt-1">
-          Manage user accounts and roles. Change who has admin vs. warehouse access.
+          Manage user accounts and roles. Change who has admin, warehouse or accounting access.
         </p>
       </div>
 
-      {/* User table with role toggle functionality */}
+      {/* User table with a list of roles for each user */}
       <UserManager
         profiles={profiles ?? []}
         currentUserId={currentUser.id}

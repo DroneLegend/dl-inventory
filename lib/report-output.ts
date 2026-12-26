@@ -28,7 +28,7 @@ type Prepared =
   // The address has only a saved report. Its choices are at this address.
   | { type: 'redirect'; href: string }
 
-// `userId` is the signed-in admin, from requireActiveAdmin(). `problems` are other
+// `userId` is the signed-in user, from requireReportUser(). `problems` are other
 // errors in the address. With any, there is no report.
 export async function prepareReport(
   params: RawSearchParams, userId: string, problems: string[] = []
