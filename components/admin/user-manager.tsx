@@ -7,7 +7,7 @@
 // and create new users. Roles:
 //   admin      — full access: dashboard, inventory management, all settings
 //   warehouse  — limited access: can log receives and ships
-//   accounting — reports only: can view, export and save them, with costs
+//   accounting — can view, export and save reports, and view transactions, with costs
 // -----------------------------------------------------------------------------
 
 import { useState, useTransition } from 'react'
@@ -514,7 +514,7 @@ export default function UserManager({ profiles, currentUserId }: Props) {
         &nbsp;&nbsp;
         <strong>Warehouse</strong> — can only view stock and log receives/ships.
         &nbsp;&nbsp;
-        <strong>Accounting</strong> — can only view, export and save reports, with costs.
+        <strong>Accounting</strong> — can view, export and save reports, and can view transactions, with costs. They cannot change inventory.
         &nbsp;&nbsp;
         <strong>Inactive</strong> — user cannot log in but their history is preserved.
         &nbsp;&nbsp;

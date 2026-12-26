@@ -8,7 +8,11 @@
 // returned — along with who did it and any notes they left.
 //
 // Nothing is filtered here. Searching changes the page address, and the server
-// then loads the matching rows. The Edit button on a row opens a form below it.
+// then loads the matching rows.
+//
+// With canEdit (admins), the Edit button on a row opens a form below it. Without
+// it (accounting users), nothing can be changed: there is no Edit and no Logged By
+// column, but a Price Paid column.
 // -----------------------------------------------------------------------------
 
 import { Fragment, useEffect, useState, useTransition } from 'react'
@@ -21,6 +25,7 @@ import { Label } from '@/components/ui/label'
 import { cn } from '@/lib/utils'
 import { formatDateOnly } from '@/lib/dates'
 import { reasonLabel } from '@/lib/reasons'
+import { pricePaidLabel } from '@/lib/transaction-price'
 import {
   buildTransactionsHref,
   EMPTY_FILTERS,
@@ -47,8 +52,10 @@ export type Transaction = {
   kit_type_id: string | null
   // Joined from items table
   items: { sku: string; name: string } | null
-  // Joined from profiles table
-  profiles: { full_name: string | null; email: string } | null
+  // Joined from profiles table. Only loaded for users who can edit.
+  profiles?: { full_name: string | null; email: string } | null
+  // Price paid on a receipt. Only loaded for users who cannot edit.
+  receipt_costs?: { unit_cost: number } | null
   // Why it moved, and the kit it was for (both may be empty)
   transaction_reasons: { name: string } | null
   kit_types: { name: string } | null
@@ -73,7 +80,10 @@ export type SearchResults = {
 type Props = {
   filters: TransactionFilters
   items: ItemOption[]
-  // null when they could not be loaded. Editing is then switched off.
+  // Decided on the server. The server also checks every change again.
+  canEdit: boolean
+  // null when they could not be loaded, and for users who cannot edit. Editing is
+  // then switched off.
   editOptions: EditOptions | null
   // Every report line in use, and "Unclassified". Empty if not loaded.
   reportLines: string[]
@@ -231,7 +241,7 @@ function SearchForm({ filters, items, reportLines, isPending, onSearch }: {
 
 // ---- Main component ----------------------------------------------------------
 
-export default function TransactionLog({ filters, items, editOptions, reportLines, messages, results }: Props) {
+export default function TransactionLog({ filters, items, canEdit, editOptions, reportLines, messages, results }: Props) {
   const router = useRouter()
   // True while the server is loading the next set of rows
   const [isPending, startTransition] = useTransition()
@@ -290,6 +300,7 @@ export default function TransactionLog({ filters, items, editOptions, reportLine
         <ResultsTable
           key={`results-${currentHref}`}
           results={results}
+          canEdit={canEdit}
           editOptions={editOptions}
           isPending={isPending}
           isSaving={isSaving}
@@ -319,9 +330,10 @@ export default function TransactionLog({ filters, items, editOptions, reportLine
 // ---- Results: count, page buttons and table ----------------------------------
 
 function ResultsTable({
-  results, editOptions, isPending, isSaving, onSavingChange, onSaved, onPage,
+  results, canEdit, editOptions, isPending, isSaving, onSavingChange, onSaved, onPage,
 }: {
   results: SearchResults
+  canEdit: boolean
   editOptions: EditOptions | null
   isPending: boolean
   isSaving: boolean
@@ -368,16 +380,21 @@ function ResultsTable({
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50">
-                  <th className="relative px-4 py-3"><span className="sr-only">Edit</span></th>
+                  {canEdit && <th className="relative px-4 py-3"><span className="sr-only">Edit</span></th>}
                   <th className="px-4 py-3 text-left font-semibold text-slate-500 text-xs uppercase tracking-wide whitespace-nowrap">Transaction Date</th>
                   <th className="px-4 py-3 text-left font-semibold text-slate-500 text-xs uppercase tracking-wide whitespace-nowrap">Logged At</th>
                   <th className="px-4 py-3 text-left font-semibold text-slate-500 text-xs uppercase tracking-wide">Item</th>
                   <th className="px-4 py-3 text-center font-semibold text-slate-500 text-xs uppercase tracking-wide">Type</th>
                   <th className="px-4 py-3 text-right font-semibold text-slate-500 text-xs uppercase tracking-wide">Qty</th>
+                  {!canEdit && (
+                    <th className="px-4 py-3 text-right font-semibold text-slate-500 text-xs uppercase tracking-wide whitespace-nowrap">Price paid</th>
+                  )}
                   <th className="px-4 py-3 text-left font-semibold text-slate-500 text-xs uppercase tracking-wide">Reason</th>
                   <th className="px-4 py-3 text-left font-semibold text-slate-500 text-xs uppercase tracking-wide">Kit Type</th>
                   <th className="px-4 py-3 text-left font-semibold text-slate-500 text-xs uppercase tracking-wide">Notes</th>
-                  <th className="px-4 py-3 text-left font-semibold text-slate-500 text-xs uppercase tracking-wide">Logged By</th>
+                  {canEdit && (
+                    <th className="px-4 py-3 text-left font-semibold text-slate-500 text-xs uppercase tracking-wide">Logged By</th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -398,16 +415,18 @@ function ResultsTable({
                     <tr className="hover:bg-slate-50 transition-colors">
 
                       {/* Opens the edit form below this row */}
-                      <td className="px-4 py-3">
-                        <Button
-                          variant="outline" size="sm"
-                          disabled={isBusy || editOptions === null}
-                          aria-expanded={editingId === tx.id}
-                          onClick={() => setEditingId(tx.id)}
-                        >
-                          Edit
-                        </Button>
-                      </td>
+                      {canEdit && (
+                        <td className="px-4 py-3">
+                          <Button
+                            variant="outline" size="sm"
+                            disabled={isBusy || editOptions === null}
+                            aria-expanded={editingId === tx.id}
+                            onClick={() => setEditingId(tx.id)}
+                          >
+                            Edit
+                          </Button>
+                        </td>
+                      )}
 
                       {/* The day the movement happened — the audit date */}
                       <td className="px-4 py-3 text-slate-700 font-medium whitespace-nowrap text-xs">
@@ -440,6 +459,13 @@ function ResultsTable({
                         {qtyLabel}
                       </td>
 
+                      {/* Price paid for one unit, on receipts that have one */}
+                      {!canEdit && (
+                        <td className="px-4 py-3 text-right text-slate-600 whitespace-nowrap">
+                          {pricePaidLabel(tx.transaction_type, tx.receipt_costs) ?? <span className="text-slate-300">—</span>}
+                        </td>
+                      )}
+
                       {/* Reason — "Unclassified" when one is needed but missing */}
                       <td className="px-4 py-3 text-slate-500 text-xs">
                         {reason ?? <span className="text-slate-300">—</span>}
@@ -456,14 +482,17 @@ function ResultsTable({
                       </td>
 
                       {/* Who logged it */}
-                      <td className="px-4 py-3 text-slate-400 text-xs whitespace-nowrap">
-                        {tx.profiles?.full_name ?? tx.profiles?.email ?? '—'}
-                      </td>
+                      {canEdit && (
+                        <td className="px-4 py-3 text-slate-400 text-xs whitespace-nowrap">
+                          {tx.profiles?.full_name ?? tx.profiles?.email ?? '—'}
+                        </td>
+                      )}
 
                     </tr>
 
-                    {/* Edit form, in a full-width row of its own */}
-                    {editingId === tx.id && editOptions && (
+                    {/* Edit form, in a full-width row of its own. The table has 10
+                        columns for everyone who can edit. */}
+                    {canEdit && editingId === tx.id && editOptions && (
                       <tr className="bg-slate-50">
                         <td colSpan={10} className="px-4 py-4">
                           {/* Never wider than the visible part of the table, and

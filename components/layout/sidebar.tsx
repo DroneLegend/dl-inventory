@@ -49,9 +49,10 @@ const warehouseNav: NavItem[] = [
   { label: 'Transactions', href: '/transactions', icon: ArrowLeftRight },
 ]
 
-// Navigation items shown to ACCOUNTING users (reports only)
+// Navigation items shown to ACCOUNTING users (reports, and transactions to read)
 const accountingNav: NavItem[] = [
   { label: 'Reports',      href: '/reports',      icon: ChartColumn },
+  { label: 'Transactions', href: '/transactions', icon: ArrowLeftRight },
 ]
 
 const navByRole: Record<UserRole, NavItem[]> = {

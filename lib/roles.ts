@@ -4,7 +4,8 @@
 // The roles a user can have, and the page each role starts on:
 //   admin       everything
 //   warehouse   the Warehouse page: view stock and log movements
-//   accounting  the Reports page: view, export and save reports, with costs
+//   accounting  view, export and save reports, and view transactions, with costs;
+//              starts on the Reports page
 //
 // Which role may open what is checked in lib/auth.ts and by the access rules of
 // the database. The roles are the values of user_role in the database.

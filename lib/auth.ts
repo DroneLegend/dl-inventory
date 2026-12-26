@@ -78,7 +78,8 @@ export async function requireActiveAdmin(): Promise<UserProfile> {
   return profile
 }
 
-// For the reports: an active admin or an active accounting user.
+// For the reports and the Transaction Log: an active admin or an active
+// accounting user.
 // This matches can_view_reports() in the database.
 export async function requireReportUser(): Promise<UserProfile> {
   const profile = await requireAuth()

@@ -1,15 +1,18 @@
 // -----------------------------------------------------------------------------
 // Transactions Page
 // -----------------------------------------------------------------------------
-// Lets an admin search every inventory transaction: each receive, consume,
-// adjust, and return event, with who made it, what item it affected, and notes.
+// Lets active admins and accounting users search every inventory transaction:
+// each receive, consume, adjust, and return event, with what item it affected and
+// notes. Admins also see who made it, and can correct it. Accounting users can
+// change nothing, and see the price paid on each receipt instead.
 //
 // The filters and page number live in the page address, so reload and the Back
 // button work. The database does the filtering, one page of rows at a time.
-// This page only reads data. Corrections are saved by actions.ts.
+// This page only reads data. Corrections are saved by actions.ts, which checks
+// again that the user is an active admin.
 // -----------------------------------------------------------------------------
 
-import { requireAdmin } from '@/lib/auth'
+import { requireReportUser } from '@/lib/auth'
 import { fetchAllRows, PAGE_SIZE } from '@/lib/fetch-all'
 import { createClient } from '@/lib/supabase/server'
 import {
@@ -87,7 +90,8 @@ async function searchTransactions(
   supabase: Supabase,
   filters: TransactionFilters,
   lineCondition: string | null, // see reportLineCondition(); null = every line
-  requestedPage: number
+  requestedPage: number,
+  canEdit: boolean // decides which columns are loaded
 ): Promise<SearchResults | null> {
   // Start a query with every filter applied. All of them must match (AND).
   // `countOnly` asks for just the exact number of matches, without any rows.
@@ -137,9 +141,12 @@ async function searchTransactions(
     }
   }
 
-  // Fetch this page's rows, joined with item, user, reason and kit type
+  // Fetch this page's rows, joined with item, reason and kit type. An admin also
+  // gets who logged each one. An accounting user cannot read the profiles of
+  // others, and gets the price paid instead.
+  const extraColumn = canEdit ? 'profiles(full_name, email)' : 'receipt_costs(unit_cost)'
   const rowsQuery = matching(
-    'id, transaction_type, quantity, notes, transaction_date, created_at, item_id, reason_id, kit_type_id, items(sku, name), profiles(full_name, email), transaction_reasons(name), kit_types(name)',
+    `id, transaction_type, quantity, notes, transaction_date, created_at, item_id, reason_id, kit_type_id, items(sku, name), ${extraColumn}, transaction_reasons(name), kit_types(name)`,
     false
   )
     // Newest first by the date the movement actually happened, then by entry
@@ -155,7 +162,8 @@ async function searchTransactions(
   }
 
   // Supabase infers joined tables as arrays, but they're actually single objects
-  // (or null) when coming from a foreign key. Cast through unknown to fix this.
+  // (or null) when coming from a foreign key. The same goes for the price paid,
+  // because a transaction has at most one. Cast through unknown to fix this.
   const transactions = (data ?? []) as unknown as Transaction[]
   return { transactions, total: count, totalUnits, page, lastPage, start }
 }
@@ -165,8 +173,10 @@ export default async function TransactionsPage({
 }: {
   searchParams: RawSearchParams
 }) {
-  // Only admins can view this page
-  await requireAdmin()
+  // Only active admins and accounting users can view this page, and only admins
+  // can edit
+  const profile = await requireReportUser()
+  const canEdit = profile.role === 'admin'
 
   // Clean up whatever is in the page address
   const { filters, page, errors } = parseTransactionSearch(searchParams)
@@ -189,7 +199,7 @@ export default async function TransactionsPage({
         return null
       }
     }
-    return searchTransactions(supabase, filters, lineCondition, page)
+    return searchTransactions(supabase, filters, lineCondition, page, canEdit)
   }
 
   // Load the lists and the results together
@@ -201,7 +211,9 @@ export default async function TransactionsPage({
     messages.push('The item list could not be loaded. Reload the page to try again.')
   }
   if (editOptions === null) {
-    messages.push('Transactions cannot be edited, because the reasons and kit types could not be loaded. Reload the page to try again.')
+    messages.push(canEdit
+      ? 'Transactions cannot be edited, because the reasons and kit types could not be loaded. Reload the page to try again.'
+      : 'The report lines could not be loaded. Reload the page to try again.')
   }
   if (errors.length === 0 && results === null) {
     messages.push('The transactions could not be loaded. Reload the page to try again.')
@@ -225,7 +237,9 @@ export default async function TransactionsPage({
       <TransactionLog
         filters={filters}
         items={items ?? []}
-        editOptions={editOptions}
+        canEdit={canEdit}
+        // Never sent to the browser of someone who cannot edit
+        editOptions={canEdit ? editOptions : null}
         reportLines={editOptions === null ? [] : listReportLines(editOptions)}
         messages={messages}
         results={results}

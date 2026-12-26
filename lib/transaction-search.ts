@@ -14,7 +14,7 @@ import { UNCLASSIFIED } from './reports'
 // How many transactions one page of the log shows
 export const ROWS_PER_PAGE = 100
 
-// The transaction types an admin can filter by, in the order the list shows them
+// The transaction types a user can filter by, in the order the list shows them
 export const TRANSACTION_TYPES = ['receive', 'consume', 'adjust', 'return'] as const
 export type TransactionType = (typeof TRANSACTION_TYPES)[number]
 // One more choice, which finds receive and return together

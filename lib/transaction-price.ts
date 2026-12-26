@@ -2,13 +2,14 @@
 // Price Paid on a Receipt: Correction Rules
 // -----------------------------------------------------------------------------
 // Decides whether the price paid on a receipt may be entered, corrected or
-// removed. A price is always stored per unit; null means there is no price.
+// removed, and how it is shown in the Transaction Log. A price is always stored
+// per unit; null means there is no price.
 //
 // There is no database code here, so it can be tested on its own. The cost math
 // itself is in lib/costs.ts and lib/receiving-sets.ts.
 // -----------------------------------------------------------------------------
 
-import { COST_INPUT_MESSAGES, parseCostInput } from './costs'
+import { COST_INPUT_MESSAGES, formatUnitCost, parseCostInput } from './costs'
 import { priceOfOne, type PriceMode } from './receiving-sets'
 import { EDIT_ERRORS } from './transaction-edit'
 
@@ -63,4 +64,16 @@ export function checkPriceEdit(
 // Check the removal of a price. Returns an error message, or null if it is fine.
 export function checkPriceRemoval(receipt: Receipt): string | null {
   return checkReceipt(receipt) ?? (receipt.current === null ? PRICE_ERRORS.noPrice : null)
+}
+
+// ---- Showing the price ---------------------------------------------------------
+
+// The price paid for one unit, as text. Null if there is none to show: only a
+// receipt can have a price, and not every receipt has one.
+export function pricePaidLabel(
+  transactionType: string,
+  receiptCost: { unit_cost: number } | null | undefined
+): string | null {
+  if (transactionType !== 'receive' || !receiptCost) return null
+  return formatUnitCost(receiptCost.unit_cost)
 }

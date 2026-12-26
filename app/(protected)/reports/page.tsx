@@ -27,7 +27,7 @@ import { todayInEastern } from '@/lib/dates'
 import { formatDollars, type DollarDecimals } from '@/lib/inventory-value'
 import { layoutOf } from '@/lib/report-columns'
 import type { FinishedReport } from '@/lib/report-export'
-import { NO_REPORT_LINKS, type ReportLinks } from '@/lib/report-links'
+import type { ReportLinks } from '@/lib/report-links'
 import { roundingNote } from '@/lib/report-notes'
 import { buildExportHref, buildPrintHref, buildReportsHref, choicesToQuery, type RawSearchParams, type ReportChoices } from '@/lib/report-periods'
 import { runReport } from '@/lib/report-run'
@@ -88,8 +88,6 @@ export default async function ReportsPage({ searchParams }: { searchParams: RawS
   // Read the choices from the page address, and run the report
   const run = await runReport(searchParams, today, settings, problems)
   const { choices, options } = run
-  // The Transactions page is for admins only, so nobody else gets links to it
-  const links = profile.role === 'admin' && run.report ? run.links : NO_REPORT_LINKS
   const rounded = run.report && roundingNote(run.report, settings.decimals)
 
   return (
@@ -155,7 +153,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: RawS
             </p>
           )}
           <ReportTable
-            report={run.report} links={links} choices={choices} savedId={savedId} runAt={run.runAt}
+            report={run.report} links={run.links} choices={choices} savedId={savedId} runAt={run.runAt}
             decimals={settings.decimals}
           />
           {rounded !== null && <p className="text-sm text-slate-600">{rounded}</p>}

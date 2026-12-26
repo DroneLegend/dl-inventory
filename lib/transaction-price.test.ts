@@ -3,7 +3,9 @@
 import { describe, expect, it } from 'vitest'
 import { COST_INPUT_MESSAGES } from './costs'
 import { EDIT_ERRORS } from './transaction-edit'
-import { checkPriceEdit, checkPriceRemoval, isPriceMode, isSeenPrice, PRICE_ERRORS } from './transaction-price'
+import {
+  checkPriceEdit, checkPriceRemoval, isPriceMode, isSeenPrice, PRICE_ERRORS, pricePaidLabel,
+} from './transaction-price'
 
 const receipt = { transactionType: 'receive', quantity: 250, current: 16.27244, seen: 16.27244 }
 const noPrice = { ...receipt, current: null, seen: null }
@@ -63,4 +65,19 @@ it('recognizes values that have the wrong shape', () => {
     .toEqual([true, true, false, false])
   expect([isSeenPrice(null), isSeenPrice(0), isSeenPrice('5'), isSeenPrice(NaN), isSeenPrice(undefined)])
     .toEqual([true, true, false, false, false])
+})
+
+describe('the price paid in the Transaction Log', () => {
+  it('is shown per unit on a receipt that has one, also when it is zero', () => {
+    expect(pricePaidLabel('receive', { unit_cost: 17.5 })).toBe('$17.50')
+    expect(pricePaidLabel('receive', { unit_cost: 16.27244 })).toBe('$16.2724')
+    expect(pricePaidLabel('receive', { unit_cost: 0 })).toBe('$0.00')
+  })
+  it('is left out for a receipt without a price', () => {
+    expect(pricePaidLabel('receive', null)).toBeNull()
+    expect(pricePaidLabel('receive', undefined)).toBeNull()
+  })
+  it('is left out for every other type', () => {
+    for (const type of ['consume', 'adjust', 'return']) expect(pricePaidLabel(type, { unit_cost: 5 })).toBeNull()
+  })
 })

@@ -3,7 +3,8 @@
 // -----------------------------------------------------------------------------
 // Shows all registered user accounts and lets admins change their roles.
 // Admins have full system access; warehouse users can only see stock and
-// log receives/shipments; accounting users can only see, export and save reports.
+// log receives/shipments; accounting users can see, export and save reports, and
+// see transactions, but cannot change inventory.
 // -----------------------------------------------------------------------------
 
 import { requireAdmin } from '@/lib/auth'
