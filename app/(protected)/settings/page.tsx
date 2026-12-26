@@ -1,8 +1,8 @@
 // -----------------------------------------------------------------------------
 // Settings Page
 // -----------------------------------------------------------------------------
-// Lets admins manage receiving sets, shipment and adjustment reasons, report
-// line names and the locked period. Text on this page is in English only.
+// Lets admins manage receiving sets, shipment and adjustment reasons, product
+// lines, report line names and the locked period. Text on this page is in English only.
 // -----------------------------------------------------------------------------
 
 import { requireActiveAdmin } from '@/lib/auth'
@@ -10,6 +10,7 @@ import { createClient } from '@/lib/supabase/server'
 import { loadCurrentCosts } from '@/lib/cost-data'
 import ReceivingSetsSection, { type SettingsSet } from '@/components/settings/receiving-sets-section'
 import ReasonsSection from '@/components/settings/reasons-section'
+import ProductLinesSection from '@/components/settings/product-lines-section'
 import ReportLinesSection, { type ReportLineRow } from '@/components/settings/report-lines-section'
 import PeriodLockSection, { type LockChange } from '@/components/settings/period-lock-section'
 import { REPORT_LINE_LIST_ID } from '@/components/settings/settings-ui'
@@ -24,8 +25,10 @@ export default async function SettingsPage() {
 
   const supabase = await createClient()
 
-  // Fetch everything the four sections need, all at once
-  const [setsResult, itemsResult, reasonsResult, kitTypesResult, lockResult, lockLogResult] = await Promise.all([
+  // Fetch everything the five sections need, all at once
+  const [
+    setsResult, itemsResult, reasonsResult, productLinesResult, kitTypesResult, lockResult, lockLogResult,
+  ] = await Promise.all([
 
     // Receiving sets with their items, also retired ones
     supabase
@@ -37,12 +40,19 @@ export default async function SettingsPage() {
       .order('sort_order', { referencedTable: 'receiving_set_items' }),
 
     // All items — inactive ones may still be in a set
-    supabase.from('items').select('id, sku, name, is_active').order('sku'),
+    supabase.from('items').select('id, sku, name, is_active, product_line_id').order('sku'),
 
     // Shipment and adjustment reasons, also retired ones
     supabase
       .from('transaction_reasons')
       .select('id, applies_to, name, name_es, report_line, needs_kit_type, is_active')
+      .order('sort_order')
+      .order('name'),
+
+    // Product lines, also retired ones
+    supabase
+      .from('product_lines')
+      .select('id, name, is_active')
       .order('sort_order')
       .order('name'),
 
@@ -63,7 +73,7 @@ export default async function SettingsPage() {
   // Stop if anything failed to load. Showing "Nothing is locked" or an empty
   // list by mistake would be worse than showing the error page.
   const loadError = setsResult.error ?? itemsResult.error ?? reasonsResult.error
-    ?? kitTypesResult.error ?? lockResult.error ?? lockLogResult.error
+    ?? productLinesResult.error ?? kitTypesResult.error ?? lockResult.error ?? lockLogResult.error
   if (loadError) throw new Error(loadError.message)
 
   const items = itemsResult.data ?? []
@@ -72,6 +82,12 @@ export default async function SettingsPage() {
   // Today's unit cost for every item, from the shared cost calculation
   const costs = await loadCurrentCosts(items.map((i) => i.id))
   const setItems = items.map((i) => ({ ...i, currentCost: costs[i.id].unitCost }))
+
+  // Each product line with the number of active items that use it
+  const productLines = (productLinesResult.data ?? []).map((line) => ({
+    ...line,
+    activeItems: items.filter((i) => i.is_active && i.product_line_id === line.id).length,
+  }))
 
   // One list of everything that has a report line
   const reportLineRows: ReportLineRow[] = [
@@ -91,7 +107,7 @@ export default async function SettingsPage() {
       <div>
         <h2 className="text-2xl font-bold text-slate-800">Settings</h2>
         <p className="text-slate-500 mt-1">
-          Manage receiving sets, reasons, report line names and the locked period.
+          Manage receiving sets, reasons, product lines, report line names and the locked period.
         </p>
       </div>
 
@@ -105,6 +121,7 @@ export default async function SettingsPage() {
         items={setItems}
       />
       <ReasonsSection reasons={reasons} />
+      <ProductLinesSection productLines={productLines} />
       <ReportLinesSection rows={reportLineRows} />
       <PeriodLockSection
         lockedThrough={lockResult.data?.locked_through ?? null}

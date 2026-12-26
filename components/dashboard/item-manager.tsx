@@ -25,6 +25,8 @@ import { Pencil, Plus, X, Check, ToggleLeft, ToggleRight } from 'lucide-react'
 import ItemCostPanel from '@/components/dashboard/item-cost-panel'
 import { formatUnitCost } from '@/lib/costs'
 import { buildDescription, parseDescription } from '@/lib/item-description'
+import type { ProductLine } from '@/lib/settings'
+import { SELECT_CLASS } from '@/components/settings/settings-ui'
 import type { CurrentCost } from '@/lib/cost-data'
 import { addItem, updateItem, deactivateItem, reactivateItem } from '@/app/(protected)/dashboard/actions'
 
@@ -39,6 +41,7 @@ type Item = {
   reorder_point: number
   is_active: boolean
   exclude_from_value: boolean
+  product_line_id: string | null
 }
 
 // The fields shown in the add/edit form
@@ -50,6 +53,7 @@ type ItemFormData = {
   unit_of_measure: string
   reorder_point: string // stored as string so the number input works cleanly
   exclude_from_value: boolean
+  product_line_id: string // '' = none
 }
 
 const emptyForm: ItemFormData = {
@@ -60,11 +64,13 @@ const emptyForm: ItemFormData = {
   unit_of_measure: 'each',
   reorder_point: '0',
   exclude_from_value: false,
+  product_line_id: '',
 }
 
 type Props = {
   items: Item[]
   currentCosts: Record<string, CurrentCost> // today's unit cost, by item id
+  productLines: ProductLine[] // in order, also retired ones
 }
 
 // ---- Item form (extracted to top level to prevent focus loss on re-render) ----
@@ -73,6 +79,8 @@ type Props = {
 
 function ItemForm({
   isAdding,
+  lineOptions,
+  isLineRequired,
   form,
   error,
   isPending,
@@ -82,6 +90,8 @@ function ItemForm({
   cancelForm,
 }: {
   isAdding: boolean
+  lineOptions: ProductLine[] // the product lines that can be picked
+  isLineRequired: boolean
   form: ItemFormData
   error: string | null
   isPending: boolean
@@ -130,7 +140,27 @@ function ItemForm({
           />
         </div>
 
-        {/* Row 3: Source (full width) */}
+        {/* Row 3: Product line (full width) */}
+        <div className="col-span-4 space-y-1.5">
+          <Label htmlFor="item-product-line">
+            Product line {isLineRequired && <span className="text-red-500">*</span>}
+          </Label>
+          <select
+            id="item-product-line"
+            value={form.product_line_id}
+            onChange={(e) => setField('product_line_id', e.target.value)}
+            className={SELECT_CLASS}
+          >
+            <option value="">{isLineRequired ? 'Choose a product line' : 'No product line'}</option>
+            {lineOptions.map((line) => (
+              <option key={line.id} value={line.id}>
+                {line.is_active ? line.name : `${line.name} (retired)`}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* Row 4: Source (full width) */}
         <div className="col-span-4 space-y-1.5">
           <Label htmlFor="item-source">Source</Label>
           <Input
@@ -141,7 +171,7 @@ function ItemForm({
           />
         </div>
 
-        {/* Row 4: Reorder Point (quarter width) */}
+        {/* Row 5: Reorder Point (quarter width) */}
         <div className="col-span-1 space-y-1.5">
           <Label htmlFor="item-reorder">
             Reorder Point
@@ -166,7 +196,7 @@ function ItemForm({
           Exclude from inventory value
         </label>
 
-        {/* Row 5: Notes / extra description (full width) */}
+        {/* Row 6: Notes / extra description (full width) */}
         <div className="col-span-4 space-y-1.5">
           <Label htmlFor="item-notes">
             Notes
@@ -214,7 +244,7 @@ function ItemForm({
 
 // ---- Main component ----------------------------------------------------------
 
-export default function ItemManager({ items, currentCosts }: Props) {
+export default function ItemManager({ items, currentCosts, productLines }: Props) {
   // Which item is being edited (null = none)
   const [editingItemId, setEditingItemId] = useState<string | null>(null)
 
@@ -241,6 +271,19 @@ export default function ItemManager({ items, currentCosts }: Props) {
     .filter((item) => showInactive || item.is_active)
     .sort((a, b) => a.sku.localeCompare(b.sku))
 
+  // The item being edited, as it is saved now
+  const editingItem = items.find((item) => item.id === editingItemId)
+
+  // Active product lines, plus the retired one the item already uses
+  const lineOptions = productLines.filter(
+    (line) => line.is_active || line.id === editingItem?.product_line_id
+  )
+  // Only an inactive item may stay without a product line
+  const isLineRequired = isAdding || editingItem?.is_active === true
+
+  // Names for the table, by product line id
+  const lineNames = new Map(productLines.map((line) => [line.id, line.name]))
+
   // ---- Form helpers -----------------------------------------------------------
 
   // Update a single form field
@@ -253,6 +296,7 @@ export default function ItemManager({ items, currentCosts }: Props) {
     if (!form.sku.trim()) return 'SKU is required.'
     if (!form.name.trim()) return 'Name is required.'
     if (!form.unit_of_measure.trim()) return 'Unit of measure is required.'
+    if (isLineRequired && !form.product_line_id) return 'Choose a product line.'
     const reorder = parseInt(form.reorder_point)
     if (isNaN(reorder) || reorder < 0) return 'Reorder point must be 0 or a positive number.'
     return null
@@ -272,6 +316,7 @@ export default function ItemManager({ items, currentCosts }: Props) {
       unit_of_measure: item.unit_of_measure,
       reorder_point: String(item.reorder_point),
       exclude_from_value: item.exclude_from_value,
+      product_line_id: item.product_line_id ?? '',
     })
     setError(null)
   }
@@ -307,6 +352,7 @@ export default function ItemManager({ items, currentCosts }: Props) {
         unit_of_measure: form.unit_of_measure.trim(),
         reorder_point: parseInt(form.reorder_point),
         exclude_from_value: form.exclude_from_value,
+        product_line_id: form.product_line_id || null,
       })
       if (result.error) {
         setError(result.error)
@@ -330,6 +376,7 @@ export default function ItemManager({ items, currentCosts }: Props) {
         unit_of_measure: form.unit_of_measure.trim(),
         reorder_point: parseInt(form.reorder_point),
         exclude_from_value: form.exclude_from_value,
+        product_line_id: form.product_line_id || null,
       })
       if (result.error) {
         setError(result.error)
@@ -343,6 +390,7 @@ export default function ItemManager({ items, currentCosts }: Props) {
   function handleDeactivate(item: Item) {
     if (!confirm(`Deactivate "${item.name}"? It will be hidden from active use but its history will be preserved.`)) return
 
+    setError(null)
     startTransition(async () => {
       const result = await deactivateItem(item.id)
       if (result.error) setError(result.error)
@@ -351,6 +399,7 @@ export default function ItemManager({ items, currentCosts }: Props) {
 
   // Re-enable a previously deactivated item
   function handleReactivate(itemId: string) {
+    setError(null)
     startTransition(async () => {
       const result = await reactivateItem(itemId)
       if (result.error) setError(result.error)
@@ -396,6 +445,8 @@ export default function ItemManager({ items, currentCosts }: Props) {
       {(isAdding || editingItemId) && (
         <ItemForm
           isAdding={isAdding}
+          lineOptions={lineOptions}
+          isLineRequired={isLineRequired}
           form={form}
           error={error}
           isPending={isPending}
@@ -404,6 +455,11 @@ export default function ItemManager({ items, currentCosts }: Props) {
           handleUpdate={handleUpdate}
           cancelForm={cancelForm}
         />
+      )}
+
+      {/* Without an open form, problems from the buttons in the table show here */}
+      {error && !isAdding && !editingItemId && (
+        <p role="alert" className="text-sm text-red-600">{error}</p>
       )}
 
       {/* Items table */}
@@ -418,6 +474,7 @@ export default function ItemManager({ items, currentCosts }: Props) {
               <tr className="border-b border-slate-200 bg-slate-50">
                 <th className="px-4 py-3 text-left font-semibold text-slate-500 text-xs uppercase tracking-wide">SKU</th>
                 <th className="px-4 py-3 text-left font-semibold text-slate-500 text-xs uppercase tracking-wide">Name</th>
+                <th className="px-4 py-3 text-left font-semibold text-slate-500 text-xs uppercase tracking-wide">Product line</th>
                 <th className="px-4 py-3 text-left font-semibold text-slate-500 text-xs uppercase tracking-wide">Unit</th>
                 <th className="px-4 py-3 text-right font-semibold text-slate-500 text-xs uppercase tracking-wide">Reorder Pt.</th>
                 <th className="px-4 py-3 text-right font-semibold text-slate-500 text-xs uppercase tracking-wide">Unit Cost</th>
@@ -442,6 +499,13 @@ export default function ItemManager({ items, currentCosts }: Props) {
                         {item.description}
                       </div>
                     )}
+                  </td>
+
+                  {/* Product line */}
+                  <td className="px-4 py-3 text-slate-500">
+                    {item.product_line_id === null
+                      ? <span className="text-slate-400 italic">No product line</span>
+                      : lineNames.get(item.product_line_id)}
                   </td>
 
                   {/* Unit of measure */}
@@ -519,7 +583,7 @@ export default function ItemManager({ items, currentCosts }: Props) {
                 {/* Cost panel, directly under its item */}
                 {costItemId === item.id && (
                   <tr>
-                    <td colSpan={7} className="p-0">
+                    <td colSpan={8} className="p-0">
                       <ItemCostPanel itemId={item.id} />
                     </td>
                   </tr>

@@ -14,6 +14,7 @@ import { requireAdmin } from '@/lib/auth'
 import { validateTransactionDate } from '@/lib/dates'
 import { removeCostText } from '@/lib/item-description'
 import { checkReason, MOVEMENT_ERRORS } from '@/lib/reasons'
+import { checkItemProductLine } from '@/lib/settings'
 
 
 // =============================================================================
@@ -75,6 +76,28 @@ export async function deleteBomItem(bomItemId: string): Promise<{ error: string 
 // ITEM MANAGER ACTIONS
 // =============================================================================
 
+// Check the product line picked for an item. Returns what is wrong, or null.
+// `item` is the item as it is saved now.
+async function findProductLineError(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  pickedId: string | null,
+  item: { is_active: boolean; product_line_id: string | null }
+): Promise<string | null> {
+  let found: { is_active: boolean } | null = null
+  if (pickedId !== null) {
+    const { data, error } = await supabase
+      .from('product_lines')
+      .select('is_active')
+      .eq('id', pickedId)
+      .maybeSingle()
+    if (error) return error.message
+    found = data
+  }
+  return checkItemProductLine({
+    isItemActive: item.is_active, pickedId, found, currentId: item.product_line_id,
+  })
+}
+
 // Add a brand new inventory item to the system
 export async function addItem(data: {
   sku: string
@@ -83,14 +106,22 @@ export async function addItem(data: {
   unit_of_measure: string
   reorder_point: number
   exclude_from_value: boolean
+  product_line_id: string | null
 }): Promise<{ error: string | null }> {
   await requireAdmin()
   const supabase = await createClient()
 
+  // A new item is active, so it must have an active product line
+  const productLineId = data.product_line_id || null
+  const lineError = await findProductLineError(supabase, productLineId, {
+    is_active: true, product_line_id: null,
+  })
+  if (lineError) return { error: lineError }
+
   // Cost is kept in its own tables, never in the description
   const { error } = await supabase
     .from('items')
-    .insert({ ...data, description: removeCostText(data.description) })
+    .insert({ ...data, product_line_id: productLineId, description: removeCostText(data.description) })
 
   if (error) return { error: error.message }
   revalidatePath('/dashboard')
@@ -107,15 +138,30 @@ export async function updateItem(
     unit_of_measure: string
     reorder_point: number
     exclude_from_value: boolean
+    product_line_id: string | null
   }
 ): Promise<{ error: string | null }> {
   await requireAdmin()
   const supabase = await createClient()
 
+  // Whether it needs a product line, and which one it may keep, depends on the
+  // item as it is saved now, not on what the browser says
+  const { data: item, error: itemError } = await supabase
+    .from('items')
+    .select('is_active, product_line_id')
+    .eq('id', itemId)
+    .maybeSingle()
+  if (itemError) return { error: itemError.message }
+  if (!item) return { error: 'That item no longer exists.' }
+
+  const productLineId = data.product_line_id || null
+  const lineError = await findProductLineError(supabase, productLineId, item)
+  if (lineError) return { error: lineError }
+
   // Cost is kept in its own tables, never in the description
   const { error } = await supabase
     .from('items')
-    .update({ ...data, description: removeCostText(data.description) })
+    .update({ ...data, product_line_id: productLineId, description: removeCostText(data.description) })
     .eq('id', itemId)
 
   if (error) return { error: error.message }
@@ -143,6 +189,18 @@ export async function deactivateItem(itemId: string): Promise<{ error: string | 
 export async function reactivateItem(itemId: string): Promise<{ error: string | null }> {
   await requireAdmin()
   const supabase = await createClient()
+
+  // An active item must have a product line. An inactive one may have none.
+  const { data: item, error: itemError } = await supabase
+    .from('items')
+    .select('product_line_id')
+    .eq('id', itemId)
+    .maybeSingle()
+  if (itemError) return { error: itemError.message }
+  if (!item) return { error: 'That item no longer exists.' }
+  if (item.product_line_id === null) {
+    return { error: 'This item has no product line. Edit it and choose one, then reactivate it.' }
+  }
 
   const { error } = await supabase
     .from('items')

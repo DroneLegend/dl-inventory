@@ -27,6 +27,7 @@ import InventoryOverview from '@/components/dashboard/inventory-overview'
 import AlertSettingsPanel from '@/components/dashboard/alert-settings-panel'
 import type { CurrentCost } from '@/lib/cost-data'
 import type { Reason } from '@/lib/reasons'
+import type { ProductLine } from '@/lib/settings'
 
 // ---- Type definitions --------------------------------------------------------
 // These match the data shapes fetched in the server page and passed in as props.
@@ -73,6 +74,7 @@ type Item = {
   reorder_point: number
   is_active: boolean
   exclude_from_value: boolean
+  product_line_id: string | null
 }
 
 type AlertSetting = {
@@ -91,6 +93,7 @@ type Props = {
   alertSettings: AlertSetting[]
   currentCosts: Record<string, CurrentCost>  // today's unit cost, by item id
   adjustmentReasons: Reason[]
+  productLines: ProductLine[]  // for Item Manager, also retired ones
 }
 
 // ---- Tab definitions --------------------------------------------------------
@@ -151,6 +154,7 @@ export default function DashboardTabs({
   alertSettings,
   currentCosts,
   adjustmentReasons,
+  productLines,
 }: Props) {
   // Support deep-linking to a tab via ?tab=bom (or any tab id)
   const searchParams = useSearchParams()
@@ -234,7 +238,7 @@ export default function DashboardTabs({
       )}
 
       {activeTabId === 'items' && (
-        <ItemManager items={allItems} currentCosts={currentCosts} />
+        <ItemManager items={allItems} currentCosts={currentCosts} productLines={productLines} />
       )}
 
       {activeTabId === 'costs' && (

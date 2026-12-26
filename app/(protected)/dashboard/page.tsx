@@ -41,6 +41,7 @@ export default async function DashboardPage() {
     allItemsResult,
     alertSettingsResult,
     adjustmentReasonsResult,
+    productLinesResult,
   ] = await Promise.all([
 
     // 1. All kit types (active and inactive — BOM Manager needs inactive ones too)
@@ -66,7 +67,7 @@ export default async function DashboardPage() {
     // 4. All items (for Item Manager — includes inactive items)
     supabase
       .from('items')
-      .select('id, sku, name, description, unit_of_measure, reorder_point, is_active, exclude_from_value')
+      .select('id, sku, name, description, unit_of_measure, reorder_point, is_active, exclude_from_value, product_line_id')
       .order('sku'),
 
     // 5. Alert settings for all items
@@ -81,7 +82,18 @@ export default async function DashboardPage() {
       .eq('applies_to', 'adjustment')
       .eq('is_active', true)
       .order('sort_order'),
+
+    // 7. Product lines for Item Manager, also retired ones
+    supabase
+      .from('product_lines')
+      .select('id, name, is_active')
+      .order('sort_order')
+      .order('name'),
   ])
+
+  // An empty list by mistake would make every item look like it has no product
+  // line, so show the error page instead
+  if (productLinesResult.error) throw new Error(productLinesResult.error.message)
 
   // Use empty arrays as fallback if any query fails (prevents crashes)
   const kitTypes     = kitTypesResult.data     ?? []
@@ -98,6 +110,7 @@ export default async function DashboardPage() {
     .map((item) => ({ ...item, description: removeCostText(item.description) }))
   const alertSettings = alertSettingsResult.data ?? []
   const adjustmentReasons = adjustmentReasonsResult.data ?? []
+  const productLines = productLinesResult.data ?? []
 
   // Today's unit cost for every item, from the shared cost calculation
   const currentCosts = await loadCurrentCosts(allItems.map((item) => item.id))
@@ -128,6 +141,7 @@ export default async function DashboardPage() {
         alertSettings={alertSettings as unknown as Parameters<typeof DashboardTabs>[0]['alertSettings']}
         currentCosts={currentCosts}
         adjustmentReasons={adjustmentReasons}
+        productLines={productLines}
       />
 
     </div>

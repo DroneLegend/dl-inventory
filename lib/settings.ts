@@ -1,9 +1,10 @@
 // -----------------------------------------------------------------------------
 // Settings Rules
 // -----------------------------------------------------------------------------
-// Checks for the receiving sets, reasons and report line names typed on the
-// Settings page. The page uses them for quick feedback, and the server actions
-// use them again, where it counts. There is no database code here, so it can be
+// Checks for the receiving sets, reasons, product lines and report line names
+// typed on the Settings page, and for the product line picked in Item Manager.
+// The pages use them for quick feedback, and the server actions use them again,
+// where it counts. There is no database code here, so it can be
 // tested on its own.
 //
 // The set checks are repeated in the database, in migration 011.
@@ -159,4 +160,40 @@ export function isLastActiveReason(
   const reason = reasons.find((r) => r.id === id)
   if (!reason || !reason.is_active) return false
   return !reasons.some((r) => r.id !== id && r.is_active && r.applies_to === reason.applies_to)
+}
+
+// ---- Product lines -----------------------------------------------------------
+
+export type ProductLine = { id: string; name: string; is_active: boolean }
+
+// Returns what is wrong with the name, or null. otherNames are the names of all
+// other product lines, also retired ones.
+export function checkProductLineName(name: string, otherNames: string[]): string | null {
+  if (!name.trim()) return 'Type a name for the product line.'
+  if (isNameTaken(name, otherNames)) return 'Another product line already has that name.'
+  return null
+}
+
+// Why a product line cannot be retired, or null if no active item uses it
+export function checkProductLineRetire(activeItems: number): string | null {
+  if (activeItems === 0) return null
+  return activeItems === 1
+    ? '1 active item still uses this product line. Move it to another product line in Item Manager first.'
+    : `${activeItems} active items still use this product line. Move them to another product line in Item Manager first.`
+}
+
+// Returns what is wrong with the product line picked for an item, or null.
+//   pickedId   the picked product line, or null for none
+//   found      that product line in the database, or null if it is not there
+//   currentId  the one the item has now. It may stay, even if it was retired.
+export function checkItemProductLine({ isItemActive, pickedId, found, currentId }: {
+  isItemActive: boolean
+  pickedId: string | null
+  found: { is_active: boolean } | null
+  currentId: string | null
+}): string | null {
+  if (pickedId === null) return isItemActive ? 'Choose a product line.' : null
+  if (found === null) return 'That product line no longer exists. Choose another one.'
+  if (!found.is_active && pickedId !== currentId) return 'That product line is retired. Choose another one.'
+  return null
 }

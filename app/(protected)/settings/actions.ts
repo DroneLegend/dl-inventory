@@ -3,9 +3,9 @@
 // -----------------------------------------------------------------------------
 // Settings Server Actions
 // -----------------------------------------------------------------------------
-// Everything the Settings page can change: receiving sets, reasons, report line
-// names and the locked period. Active admins only: each action checks this
-// here, and the database refuses anyone else as well.
+// Everything the Settings page can change: receiving sets, reasons, product
+// lines, report line names and the locked period. Active admins only: each
+// action checks this here, and the database refuses anyone else as well.
 // -----------------------------------------------------------------------------
 
 import { createClient } from '@/lib/supabase/server'
@@ -13,6 +13,8 @@ import { revalidatePath } from 'next/cache'
 import { requireActiveAdmin } from '@/lib/auth'
 import { validateTransactionDate } from '@/lib/dates'
 import {
+  checkProductLineName,
+  checkProductLineRetire,
   checkReasonDraft,
   checkSetDraft,
   isLastActiveReason,
@@ -24,16 +26,16 @@ import {
 type Result = { error: string | null }
 type Supabase = Awaited<ReturnType<typeof createClient>>
 
-// Refresh every page that shows sets, reasons or report lines
+// Refresh every page that shows sets, reasons, product lines or report lines
 function refreshPages() {
-  for (const path of ['/settings', '/warehouse', '/dashboard', '/transactions']) {
+  for (const path of ['/settings', '/warehouse', '/dashboard', '/transactions', '/reports']) {
     revalidatePath(path)
   }
 }
 
-// ---- Shared by sets and reasons ----------------------------------------------
+// ---- Shared by sets, reasons and product lines -------------------------------
 
-type OrderedTable = 'receiving_sets' | 'transaction_reasons'
+type OrderedTable = 'receiving_sets' | 'transaction_reasons' | 'product_lines'
 
 // Save the order of a list. The ids are in the new order.
 async function saveOrder(supabase: Supabase, table: OrderedTable, orderedIds: string[]): Promise<Result> {
@@ -56,7 +58,7 @@ async function nextSortOrder(supabase: Supabase, table: OrderedTable): Promise<n
   return (data[0]?.sort_order ?? 0) + 1
 }
 
-// Retire or restore a set or a reason. A restored one goes to the end of its list.
+// Retire or restore an entry. A restored one goes to the end of its list.
 async function saveActive(
   supabase: Supabase, table: OrderedTable, id: string, isActive: boolean
 ): Promise<Result> {
@@ -194,6 +196,70 @@ export async function setReasonActive(reasonId: string, isActive: boolean): Prom
   }
 
   return saveActive(supabase, 'transaction_reasons', reasonId, isActive)
+}
+
+
+// =============================================================================
+// PRODUCT LINES
+// =============================================================================
+
+// Add a product line (productLineId = null) or rename one
+export async function saveProductLine(productLineId: string | null, name: string): Promise<Result> {
+  await requireActiveAdmin()
+  const supabase = await createClient()
+
+  const { data: lines, error: loadError } = await supabase.from('product_lines').select('id, name')
+  if (loadError) return { error: loadError.message }
+
+  const otherNames = lines.filter((line) => line.id !== productLineId).map((line) => line.name)
+  const nameError = checkProductLineName(name, otherNames)
+  if (nameError) return { error: nameError }
+
+  if (productLineId === null) {
+    const { error } = await supabase.from('product_lines').insert({
+      name: name.trim(),
+      sort_order: await nextSortOrder(supabase, 'product_lines'),
+    })
+    if (error) return { error: error.message }
+  } else {
+    const { data: changed, error } = await supabase
+      .from('product_lines')
+      .update({ name: name.trim() })
+      .eq('id', productLineId)
+      .select('id')
+    if (error) return { error: error.message }
+    if (changed.length === 0) return { error: 'That product line no longer exists.' }
+  }
+
+  refreshPages()
+  return { error: null }
+}
+
+export async function reorderProductLines(orderedIds: string[]): Promise<Result> {
+  await requireActiveAdmin()
+  return saveOrder(await createClient(), 'product_lines', orderedIds)
+}
+
+export async function setProductLineActive(productLineId: string, isActive: boolean): Promise<Result> {
+  await requireActiveAdmin()
+  const supabase = await createClient()
+
+  // Every active item needs an active product line, so its items must move first
+  if (!isActive) {
+    const { count, error } = await supabase
+      .from('items')
+      .select('id', { count: 'exact', head: true })
+      .eq('product_line_id', productLineId)
+      .eq('is_active', true)
+    // Without a certain count, do not retire it
+    if (error || count === null) {
+      return { error: 'The items of this product line could not be counted, so it was not retired. Try again.' }
+    }
+    const retireError = checkProductLineRetire(count)
+    if (retireError) return { error: retireError }
+  }
+
+  return saveActive(supabase, 'product_lines', productLineId, isActive)
 }
 
 

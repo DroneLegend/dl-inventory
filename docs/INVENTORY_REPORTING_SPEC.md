@@ -152,6 +152,8 @@ The report checks this equation and shows an error if it does not balance.
 - Sort by any column.
 - Click any number to see the transactions behind it.
 
+Product lines are kept in the `product_lines` table and set for each item in Item Manager. An item's current product line is used for all periods.
+
 Items used in more than one kit type, such as drones, appear once in inventory value. Only their usage is split by kit type.
 
 ---

@@ -2,6 +2,9 @@
 
 import { describe, expect, it } from 'vitest'
 import {
+  checkItemProductLine,
+  checkProductLineName,
+  checkProductLineRetire,
   checkReasonDraft,
   checkSetDraft,
   isLastActiveReason,
@@ -93,6 +96,43 @@ describe('reasons', () => {
     expect(isLastActiveReason(reasons, 'a')).toBe(true)
     expect(isLastActiveReason(reasons, 'b')).toBe(false) // already retired
     expect(isLastActiveReason(reasons, 'c')).toBe(false)
+  })
+})
+
+describe('product lines', () => {
+  it('requires a name that no other product line uses', () => {
+    const others = ['Retail', 'Old line'] // also the names of retired ones
+    expect(checkProductLineName('Marketing', others)).toBeNull()
+    for (const name of ['', '   ']) expect(checkProductLineName(name, others)).toContain('Type a name')
+    for (const name of ['Retail', ' reTAIL ', 'old line']) {
+      expect(checkProductLineName(name, others)).toBe('Another product line already has that name.')
+    }
+  })
+
+  it('cannot be retired while active items use it, and says how many', () => {
+    expect(checkProductLineRetire(0)).toBeNull()
+    expect(checkProductLineRetire(1)).toContain('1 active item still uses')
+    expect(checkProductLineRetire(12)).toContain('12 active items still use')
+    expect(checkProductLineRetire(12)).toContain('Item Manager')
+  })
+
+  it('checks the product line picked for an item', () => {
+    const active = { is_active: true }
+    const retired = { is_active: false }
+    const check = (changes: Partial<Parameters<typeof checkItemProductLine>[0]>) =>
+      checkItemProductLine({ isItemActive: true, pickedId: 'a', found: active, currentId: null, ...changes })
+
+    expect(check({})).toBeNull()
+    // Only an inactive item may stay without one
+    expect(check({ pickedId: null, found: null })).toBe('Choose a product line.')
+    expect(check({ pickedId: null, found: null, isItemActive: false })).toBeNull()
+    // It must exist, also for an inactive item
+    expect(check({ found: null })).toContain('no longer exists')
+    expect(check({ found: null, isItemActive: false })).toContain('no longer exists')
+    // A retired one can stay, but cannot be picked
+    expect(check({ found: retired })).toContain('retired')
+    expect(check({ found: retired, currentId: 'b' })).toContain('retired')
+    expect(check({ found: retired, currentId: 'a' })).toBeNull()
   })
 })
 
