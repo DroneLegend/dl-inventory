@@ -75,15 +75,16 @@ export type ValueView = {
 
 export function headingFromPeriod(
   { start, end, isToDate }: Pick<PeriodReport, 'start' | 'end' | 'isToDate'>,
-  type: PeriodType
+  type: PeriodType,
+  fiscal = 1 // the first month of the fiscal year
 ): ColumnHeading {
-  return { key: `${start}_${end}`, ...periodHeading(type, { start, end }), isToDate }
+  return { key: `${start}_${end}`, ...periodHeading(type, { start, end }, fiscal), isToDate }
 }
 
 // Each period, with the balances at its end
-export function columnsFromPeriods(reports: PeriodReport[], type: PeriodType): ValueColumn[] {
+export function columnsFromPeriods(reports: PeriodReport[], type: PeriodType, fiscal = 1): ValueColumn[] {
   return reports.map(({ movement: { rows, totals }, ...period }) => ({
-    ...headingFromPeriod(period, type),
+    ...headingFromPeriod(period, type, fiscal),
     balances: rows.map((row) => ({
       itemId: row.itemId,
       isExcluded: row.isExcluded,
@@ -217,9 +218,16 @@ export function formatUnits(units: number, showSign = false): string {
   return (units + 0).toLocaleString('en-US', { signDisplay: signDisplay(showSign) })
 }
 
-export function formatDollars(dollars: number, showSign = false): string {
-  return (dollars + 0).toLocaleString('en-US', {
+// With 0 decimals, an amount that would look like zero but is not says "<$1"
+export type DollarDecimals = 0 | 2
+export function formatDollars(dollars: number, showSign = false, decimals: DollarDecimals = 2): string {
+  // Every amount is in whole cents. Rounding to them first removes the tiny
+  // leftovers of adding and subtracting, which are not a real amount.
+  const amount = decimals === 0 ? Math.round(dollars * 100) / 100 : dollars
+  if (decimals === 0 && amount !== 0 && Math.abs(amount) < 0.5) return amount < 0 ? '-<$1' : '<$1'
+  return (amount + 0).toLocaleString('en-US', {
     style: 'currency', currency: 'USD', signDisplay: signDisplay(showSign),
+    minimumFractionDigits: decimals, maximumFractionDigits: decimals,
   })
 }
 

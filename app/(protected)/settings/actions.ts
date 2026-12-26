@@ -4,14 +4,16 @@
 // Settings Server Actions
 // -----------------------------------------------------------------------------
 // Everything the Settings page can change: receiving sets, reasons, product
-// lines, report line names and the locked period. Active admins only: each
-// action checks this here, and the database refuses anyone else as well.
+// lines, report line names, the locked period and the report settings. Active
+// admins only: each action checks this here, and the database refuses anyone
+// else as well.
 // -----------------------------------------------------------------------------
 
 import { createClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { requireActiveAdmin } from '@/lib/auth'
 import { validateTransactionDate } from '@/lib/dates'
+import { checkSettings, type SettingsDraft } from '@/lib/report-settings'
 import {
   checkProductLineName,
   checkProductLineRetire,
@@ -326,5 +328,39 @@ export async function savePeriodLock(newDate: string | null, shownDate: string |
   if (changed.length === 0) {
     return { error: 'The lock date was changed by someone else, so nothing was saved. Check the current date and try again.' }
   }
+  return { error: null }
+}
+
+
+// =============================================================================
+// REPORT SETTINGS
+// =============================================================================
+
+// Save all report settings together. The table always has one row, and the
+// database records who changed it and when.
+export async function saveReportSettings(draft: SettingsDraft): Promise<Result> {
+  await requireActiveAdmin()
+  if (typeof draft !== 'object' || draft === null) return { error: 'The settings were not complete. Nothing was saved.' }
+  const { settings, error: draftError } = checkSettings(draft)
+  if (draftError !== null) return { error: draftError }
+
+  const { start, startDate, decimals } = settings
+  const supabase = await createClient()
+  const { data, error } = await supabase
+    .from('report_settings')
+    .update({
+      fiscal_year_start_month: start.fiscal,
+      reporting_start_date: startDate,
+      default_period_type: start.type,
+      default_compare: start.compare,
+      default_count: start.count,
+      dollar_decimals: decimals,
+    })
+    .eq('id', true)
+    .select('id')
+
+  if (error) return { error: error.message }
+  if (data.length === 0) return { error: 'The report settings were not changed. Reload the page and try again.' }
+  refreshPages()
   return { error: null }
 }

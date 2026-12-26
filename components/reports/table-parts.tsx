@@ -292,6 +292,10 @@ export function TransactionsLink({ href, value, about, children }: {
   )
 }
 
+// Writes a dollar amount with the decimals from the report settings. With
+// showSign, an increase gets a plus sign.
+export type FormatAmount = (amount: number, showSign?: boolean) => string
+
 // A dollar amount, or why there is none
 export function Amount({ amount, isExcluded, format }: {
   amount: number | null

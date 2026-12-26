@@ -12,14 +12,11 @@
 
 import type { NextRequest } from 'next/server'
 import { requireActiveAdmin } from '@/lib/auth'
-import { todayInEastern } from '@/lib/dates'
 import { writeCsv } from '@/lib/report-csv'
 import { buildReportExport, exportFileName } from '@/lib/report-export'
+import { prepareReport } from '@/lib/report-output'
 import { toRawParams } from '@/lib/report-periods'
-import { runReport } from '@/lib/report-run'
 import { writeXlsx } from '@/lib/report-xlsx'
-import { isChanged, openAddress, savedTitle } from '@/lib/saved-reports'
-import { loadSavedReports } from '@/lib/saved-reports-data'
 
 // Always work it out again, and never keep a copy: the numbers change, and only
 // admins may see them
@@ -49,22 +46,12 @@ export async function GET(request: NextRequest) {
     return refuse(400, ['The export address must have one format: xlsx or csv.'])
   }
 
-  const params = toRawParams(search)
-  const today = todayInEastern()
+  const prepared = await prepareReport(toRawParams(search), profile.id)
+  if (prepared.type === 'redirect') return refuse(400, ['The export address must have the choices of the report.'])
+  if (prepared.type === 'problem') return refuse(prepared.isInvalid ? 400 : 500, prepared.messages)
 
-  // The name of the saved report, if the address has one
-  const { list } = params.saved === undefined ? { list: null } : await loadSavedReports(profile.id)
-  const opening = openAddress(params, list, today)
-  if (opening.type === 'redirect') return refuse(400, ['The export address must have the choices of the report.'])
-
-  const run = await runReport(params, today, opening.problems)
-  if (run.problem !== null) {
-    return refuse(run.problem.type === 'invalid' ? 400 : 500, run.problem.messages)
-  }
-
-  const { saved } = opening
-  const savedName = saved && savedTitle(saved.name, isChanged(saved, run.choices, run.options, today))
-  const content = buildReportExport(run.report, run.runAt, savedName)
+  // Files always have the exact amounts, whatever the settings say
+  const content = buildReportExport(prepared.report, prepared.runAt, prepared.savedName)
   let file: string | ArrayBuffer
   try {
     file = format === 'xlsx' ? await writeXlsx(content) : writeCsv(content)
@@ -78,7 +65,7 @@ export async function GET(request: NextRequest) {
       ...NO_STORE,
       'Content-Type': CONTENT_TYPES[format],
       // "attachment" makes the browser download it instead of showing it
-      'Content-Disposition': `attachment; filename="${exportFileName(run.report, format)}"`,
+      'Content-Disposition': `attachment; filename="${exportFileName(prepared.report, format)}"`,
     },
   })
 }

@@ -101,7 +101,8 @@ function compareLines(a: string, b: string): number {
 // ---- The table ---------------------------------------------------------------
 
 // The periods must already be oldest first, as lib/report-periods.ts gives them
-export function buildCogsView(items: Item[], reports: PeriodReport[], type: PeriodType): CogsView {
+// `fiscal` is the first month of the fiscal year
+export function buildCogsView(items: Item[], reports: PeriodReport[], type: PeriodType, fiscal = 1): CogsView {
   const sorted = [...items].sort((a, b) => a.sku.localeCompare(b.sku))
 
   // The SKUs of these items, each once and in the order of the table
@@ -152,7 +153,7 @@ export function buildCogsView(items: Item[], reports: PeriodReport[], type: Peri
   })
 
   const periods = reports.map((report): CogsPeriod => ({
-    ...headingFromPeriod(report, type),
+    ...headingFromPeriod(report, type, fiscal),
     failures: COGS_SECTIONS.flatMap(({ key, name }) => {
       const { units, dollars, failedItemIds } = report.cogs[key].check
       if (units !== 'failed' && dollars !== 'failed') return []

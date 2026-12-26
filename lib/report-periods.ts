@@ -19,6 +19,10 @@
 //             2026-12, 2026-Q4 or 2026 for a month, quarter or year
 //             2026-12-01..2026-12-24 for custom dates
 //   date      only with mode=dates. Repeated for each date.
+//   fiscal    1 to 12, only for quarters and years: the first month of the
+//             fiscal year. Left out for January, so an address without it always
+//             means January, whatever the settings say. With another month, 2027
+//             is the fiscal year that ends in 2027.
 //
 // The filters. Without them, the report has all items (see lib/report-filters.ts):
 //   line      the id of a product line, or "none". Repeated for each one.
@@ -91,6 +95,7 @@ export type ReportChoices = {
   count: string
   periods: string[]
   dates: string[]
+  fiscal: number // the first month of the fiscal year. Always 1 if the type does not use it.
   filters: ReportFilters
   group: Grouping // not used by the COGS view
   hideEmpty: boolean // not used by the COGS view
@@ -103,7 +108,7 @@ export type ReportChoices = {
 export type RawSearchParams = Record<string, string | string[] | undefined>
 
 // Nothing in this app is older. This catches typing mistakes such as "0206".
-const EARLIEST_DATE = '2000-01-01'
+export const EARLIEST_DATE = '2000-01-01'
 
 // ---- Date math ---------------------------------------------------------------
 // All of it is done in UTC, so no time zone can shift a day.
@@ -154,15 +159,22 @@ function weekOf(date: string): Period {
 
 export const MONTHS_IN = { month: 1, quarter: 3, year: 12 } as const
 
-// The day, week, month, quarter or year that contains a date
-export function periodContaining(type: Exclude<PeriodType, 'custom'>, date: string): Period {
+// Only quarters and years depend on the first month of the fiscal year
+export const usesFiscal = (type: PeriodType) => type === 'quarter' || type === 'year'
+
+// How many months a date is after the start of its fiscal year (0 to 11)
+const monthsIntoYear = (date: string, fiscal: number) => (Number(date.slice(5, 7)) - fiscal + 12) % 12
+
+// The day, week, month, quarter or year that contains a date. `fiscal` is the
+// first month of the fiscal year; January gives calendar quarters and years.
+export function periodContaining(type: Exclude<PeriodType, 'custom'>, date: string, fiscal = 1): Period {
   switch (type) {
     case 'day': return { start: date, end: date }
     case 'week': return weekOf(date)
     case 'month': return wholeMonths(date, 0, 1)
     // Go back to the first month of the quarter
-    case 'quarter': return wholeMonths(date, -((Number(date.slice(5, 7)) - 1) % 3), 3)
-    case 'year': return wholeMonths(`${date.slice(0, 4)}-01-01`, 0, 12)
+    case 'quarter': return wholeMonths(date, -(monthsIntoYear(date, fiscal) % 3), 3)
+    case 'year': return wholeMonths(date, -monthsIntoYear(date, fiscal), 12)
   }
 }
 
@@ -202,14 +214,17 @@ export function buildPeriods(
 
 // ---- Periods as text in the address ------------------------------------------
 
+// The number of a fiscal year is that of the calendar year in which it ends
+const fiscalYearOf = (date: string, fiscal: number) => periodContaining('year', date, fiscal).end.slice(0, 4)
+
 // Write a period the way the address holds it
-export function periodText(type: PeriodType, { start, end }: Period): string {
+export function periodText(type: PeriodType, { start, end }: Period, fiscal = 1): string {
   switch (type) {
     case 'day':
     case 'week': return start
     case 'month': return start.slice(0, 7)
-    case 'quarter': return `${start.slice(0, 4)}-Q${Math.ceil(Number(start.slice(5, 7)) / 3)}`
-    case 'year': return start.slice(0, 4)
+    case 'quarter': return `${fiscalYearOf(start, fiscal)}-Q${Math.floor(monthsIntoYear(start, fiscal) / 3) + 1}`
+    case 'year': return fiscalYearOf(start, fiscal)
     case 'custom': return `${start}..${end}`
   }
 }
@@ -217,9 +232,12 @@ export function periodText(type: PeriodType, { start, end }: Period): string {
 type PeriodResult = { period: Period; error: null } | { period: null; error: string }
 
 // Read one period from the address
-function readPeriod(type: PeriodType, text: string): PeriodResult {
+export function readPeriod(type: PeriodType, text: string, fiscal = 1): PeriodResult {
   const refuse = (error: string): PeriodResult => ({ period: null, error })
   const accept = (period: Period): PeriodResult => ({ period, error: null })
+  // Fiscal year 2027 starts in 2027 only if it starts in January
+  const inFiscalYear = (year: string, months: number, length: number) =>
+    accept(wholeMonths(`${year}-01-01`, (fiscal === 1 ? 0 : fiscal - 1 - 12) + months, length))
 
   switch (type) {
     case 'day':
@@ -233,12 +251,11 @@ function readPeriod(type: PeriodType, text: string): PeriodResult {
     case 'quarter': {
       const match = text.match(/^(\d{4})-Q([1-4])$/)
       if (!match) return refuse('Choose a quarter and a 4-digit year.')
-      const firstMonth = String(Number(match[2]) * 3 - 2).padStart(2, '0')
-      return accept(periodContaining('quarter', `${match[1]}-${firstMonth}-01`))
+      return inFiscalYear(match[1], (Number(match[2]) - 1) * 3, 3)
     }
     case 'year':
       if (!/^\d{4}$/.test(text)) return refuse('Enter a 4-digit year.')
-      return accept(periodContaining('year', `${text}-01-01`))
+      return inFiscalYear(text, 0, 12)
     case 'custom': {
       const [startText, endText = '', ...rest] = text.split('..')
       if (rest.length > 0) return refuse('Choose one start date and one end date.')
@@ -252,29 +269,50 @@ function readPeriod(type: PeriodType, text: string): PeriodResult {
   }
 }
 
+// Write periods for another first month of the fiscal year. Each one becomes the
+// period that contains its first day. A text that is not a period stays as it is.
+export function changeFiscal(type: PeriodType, texts: string[], from: number, to: number): string[] {
+  if (from === to || type === 'custom' || !usesFiscal(type)) return texts
+  return texts.map((text) => {
+    const { period } = readPeriod(type, text, from)
+    return period ? periodText(type, periodContaining(type, period.start, to), to) : text
+  })
+}
+
 // ---- Defaults ----------------------------------------------------------------
+
+// What a report without any choices of periods starts with. The admin can set it
+// in the report settings.
+export type StartChoices = { type: PeriodType; compare: Comparison; count: number; fiscal: number }
+
+// This month and the previous month. Addresses that leave something out mean
+// this, whatever the settings say.
+export const BUILT_IN_START: StartChoices = { type: 'month', compare: 'previous', count: 2, fiscal: 1 }
 
 // The periods to start from: the current one, plus the one before it when the
 // admin chooses each period. Custom dates start as this month up to today.
-export function defaultPeriods(type: PeriodType, compare: Comparison, today: string): string[] {
+export function defaultPeriods(type: PeriodType, compare: Comparison, today: string, fiscal = 1): string[] {
   const current =
     type === 'custom'
       ? { start: wholeMonths(today, 0, 1).start, end: today }
-      : periodContaining(type, today)
+      : periodContaining(type, today, fiscal)
   return buildPeriods(type, current, 'previous', compare === 'choose' ? 2 : 1)
-    .map((period) => periodText(type, period))
+    .map((period) => periodText(type, period, fiscal))
 }
 
-// Inventory value for this month and the previous month
-export function defaultChoices(today: string): ReportChoices {
+// Inventory value for the current period and those to compare it with
+export function defaultChoices(today: string, start: StartChoices = BUILT_IN_START): ReportChoices {
+  const { type, compare, count } = start
+  const fiscal = usesFiscal(type) ? start.fiscal : 1
   return {
     view: 'value',
     mode: 'periods',
-    type: 'month',
-    compare: 'previous',
-    count: '2',
-    periods: defaultPeriods('month', 'previous', today),
+    type,
+    compare,
+    count: String(count),
+    periods: defaultPeriods(type, compare, today, fiscal),
     dates: [today, wholeMonths(today, -1, 1).end], // today and the end of last month
+    fiscal,
     filters: NO_FILTERS,
     group: 'item',
     hideEmpty: false,
@@ -295,6 +333,7 @@ const VALUE_NAMES = {
   count: 'number of periods',
   period: 'period',
   date: 'date',
+  fiscal: 'first month of the fiscal year',
   line: 'product line filter',
   kit: 'kit type filter',
   source: 'source filter',
@@ -310,27 +349,33 @@ const VALUE_NAMES = {
 type Key = keyof typeof VALUE_NAMES
 
 // The address values that a set of choices uses
-function keysFor({ view, mode, compare }: Pick<ReportChoices, 'view' | 'mode' | 'compare'>): Key[] {
+function keysFor({ view, mode, type, compare }: Pick<ReportChoices, 'view' | 'mode' | 'type' | 'compare'>): Key[] {
   const filters: Key[] = [...LIST_FILTERS, 'status', 'empty']
   const table: Key[] = ['show', 'column', 'sort']
   const rest: Key[] = [...filters, ...(view === 'cogs' ? [] : ['group', 'hide'] as const), ...table]
   if (mode === 'dates') return ['view', 'mode', 'date', ...rest]
-  if (compare === 'choose') return ['view', 'mode', 'type', 'compare', 'period', ...rest]
-  return ['view', 'mode', 'type', 'compare', 'count', 'period', ...rest]
+  const period: Key[] = usesFiscal(type) ? ['period', 'fiscal'] : ['period']
+  if (compare === 'choose') return ['view', 'mode', 'type', 'compare', ...period, ...rest]
+  return ['view', 'mode', 'type', 'compare', 'count', ...period, ...rest]
 }
+
+// Any of these says something about the periods. The others then keep the meaning
+// they have always had, and the start from the settings is not used.
+const PERIOD_KEYS = ['mode', 'type', 'compare', 'count', 'period', 'date', 'fiscal'] as const satisfies readonly Key[]
 
 const NO_COLUMNS = 'Choose at least one column.'
 
 // Read the address. `periods` and `dates` are ready for lib/reports.ts, oldest
 // first, and only the one that matches the mode is filled. Both are empty when
-// there are errors.
-export function parseReportSearch(params: RawSearchParams, today: string): {
+// there are errors. `start` is only used if the address says nothing about periods.
+export function parseReportSearch(params: RawSearchParams, today: string, start: StartChoices = BUILT_IN_START): {
   choices: ReportChoices
   periods: Period[]
   dates: string[]
   errors: string[]
 } {
-  const choices = defaultChoices(today)
+  const saysPeriods = PERIOD_KEYS.some((key) => params[key] !== undefined)
+  const choices = defaultChoices(today, saysPeriods ? BUILT_IN_START : start)
   const errors: string[] = []
   const result = (periods: Period[], dates: string[]) =>
     errors.length > 0
@@ -370,7 +415,13 @@ export function parseReportSearch(params: RawSearchParams, today: string): {
   choices.mode = readOption('mode', REPORT_MODES, choices.mode)
   choices.type = readOption('type', PERIOD_TYPES, choices.type)
   choices.compare = readOption('compare', COMPARISONS, choices.compare)
-  choices.periods = defaultPeriods(choices.type, choices.compare, today)
+  const fiscals = readAll('fiscal')
+  if (fiscals !== null && usesFiscal(choices.type)) {
+    if (fiscals.length > 1) errors.push(`The page address has more than one ${VALUE_NAMES.fiscal}.`)
+    else if (!/^([1-9]|1[0-2])$/.test(fiscals[0])) errors.push(`The page address has an unknown ${VALUE_NAMES.fiscal}.`)
+    else choices.fiscal = Number(fiscals[0])
+  }
+  choices.periods = defaultPeriods(choices.type, choices.compare, today, choices.fiscal)
 
   // The chosen values of each filter. Whether they exist is checked later, in
   // lib/report-filters.ts, because that needs the data.
@@ -492,7 +543,7 @@ export function parseReportSearch(params: RawSearchParams, today: string): {
   const seen = new Set<string>()
   choices.periods.forEach((text, i) => {
     const label = choices.compare === 'choose' ? `Period ${i + 1}` : 'Period'
-    const { period, error } = readPeriod(choices.type, text)
+    const { period, error } = readPeriod(choices.type, text, choices.fiscal)
     if (error !== null) {
       errors.push(`${label}: ${error}`)
       return
@@ -501,7 +552,7 @@ export function parseReportSearch(params: RawSearchParams, today: string): {
       errors.push(`${label}: ${tooEarly()}`)
       return
     }
-    const { name } = periodHeading(choices.type, period)
+    const { name } = periodHeading(choices.type, period, choices.fiscal)
     const id = `${period.start} ${lastDay(period)}`
     if (period.start > today) errors.push(`${label}: ${name} is in the future.`)
     else if (seen.has(id)) errors.push(`${label}: ${name} is chosen more than once.`)
@@ -547,6 +598,11 @@ export function buildExportHref(
   return `/reports/export?${params.toString()}`
 }
 
+// The address of the same report for printing
+export function buildPrintHref(choices: ReportChoices, savedId: string | null = null): string {
+  return buildReportsHref(choices, savedId).replace('/reports?', '/reports/print?')
+}
+
 // The part of an address behind the question mark, in the shape that Next.js
 // gives a page: a repeated value is a list
 export function toRawParams(search: URLSearchParams): RawSearchParams {
@@ -574,6 +630,7 @@ export function choicesToQuery(choices: ReportChoices): URLSearchParams {
     count: [choices.count],
     period: choices.periods,
     date: choices.dates,
+    fiscal: choices.fiscal === 1 ? [] : [String(choices.fiscal)],
     line: filters.line ?? [],
     kit: filters.kit ?? [],
     source: filters.source ?? [],
@@ -600,15 +657,19 @@ function withoutYear(date: string): string {
 }
 
 // The name of a period, and its dates when the name does not already say them.
-// Example: "December 2026" and "Dec 1 to Dec 24".
+// Example: "December 2026" and "Dec 1 to Dec 24". With another first month than
+// January: "Q1 of fiscal year 2027" and "Jul 1, 2026 to Sep 30, 2026".
 export function periodHeading(
   type: PeriodType,
-  { start, end }: Period
+  { start, end }: Period,
+  fiscal = 1
 ): { name: string; dates: string | null } {
   const year = start.slice(0, 4)
-  // The years are only needed when they differ, because the name has the year
+  const isFiscal = usesFiscal(type) && fiscal !== 1
+  // The years are only needed when they differ, because the name has the year.
+  // A fiscal year can have another number than the year of its dates.
   const dates =
-    year === end.slice(0, 4)
+    year === end.slice(0, 4) && !isFiscal
       ? `${withoutYear(start)} to ${withoutYear(end)}`
       : `${formatDateOnly(start)} to ${formatDateOnly(end)}`
 
@@ -619,8 +680,14 @@ export function periodHeading(
       const month = toDate(start).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long' })
       return { name: `${month} ${year}`, dates }
     }
-    case 'quarter': return { name: periodText('quarter', { start, end }).replace(/(.*)-(.*)/, '$2 $1'), dates }
-    case 'year': return { name: year, dates }
+    case 'quarter': {
+      const [number, quarter] = periodText('quarter', { start, end }, fiscal).split('-')
+      return { name: isFiscal ? `${quarter} of fiscal year ${number}` : `${quarter} ${number}`, dates }
+    }
+    case 'year': {
+      const number = periodText('year', { start, end }, fiscal)
+      return { name: isFiscal ? `Fiscal year ${number}` : number, dates }
+    }
     case 'custom': return { name: `${formatDateOnly(start)} to ${formatDateOnly(end)}`, dates: null }
   }
 }

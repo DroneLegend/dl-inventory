@@ -6,7 +6,7 @@
 // -----------------------------------------------------------------------------
 
 import writeExcelFile, { type Cell, type Feature, type FileContent } from 'write-excel-file/node'
-import type { ExportCell, ExportRow, NumberKind, ReportExport } from './report-export'
+import type { ExportCell, ExportRow, FileContent as FileRows, NumberKind } from './report-export'
 
 // How Excel shows each kind of number. A negative one gets a minus sign.
 const NUMBER_FORMATS: Record<NumberKind, string> = {
@@ -77,7 +77,7 @@ function columnWidths(rows: ExportRow[]): number[] {
   return widths
 }
 
-export function writeXlsx({ title, rows, nameColumns }: ReportExport): Promise<ArrayBuffer> {
+export function writeXlsx({ title, rows, nameColumns }: FileRows): Promise<ArrayBuffer> {
   const widths = columnWidths(rows)
 
   // Room for the longest column name. Lines break between words, so each one

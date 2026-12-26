@@ -118,9 +118,9 @@ type CalendarType = Exclude<PeriodType, 'custom'>
 
 // The number of whole periods from the one that contains `from` to the one that
 // contains `to`. December to January is 1, also from December 31 to January 1.
-function periodsBetween(type: CalendarType, from: string, to: string): number {
-  const start = periodContaining(type, from).start
-  const end = periodContaining(type, to).start
+function periodsBetween(type: CalendarType, from: string, to: string, fiscal: number): number {
+  const start = periodContaining(type, from, fiscal).start
+  const end = periodContaining(type, to, fiscal).start
   if (type === 'day' || type === 'week') {
     const days = Math.round((Date.parse(end) - Date.parse(start)) / 86_400_000)
     return type === 'day' ? days : days / 7
@@ -146,14 +146,14 @@ export function queryForToday(
   if (saved.errors.length > 0) return { query: null, errors: saved.errors }
 
   const { choices, periods } = saved // the periods are sorted, oldest first
-  const { mode, type, compare } = choices
+  const { mode, type, compare, fiscal } = choices
   if (isRelative && mode === 'periods' && type !== 'custom') {
-    const steps = periodsBetween(type, savedOn, today)
+    const steps = periodsBetween(type, savedOn, today, fiscal)
     // Only the chosen periods move. Those they are compared with are worked out
     // again, because an earlier year can have other weeks and a February 29.
     const chosen = (compare === 'choose' ? periods : periods.slice(-1)).map((p) => movePeriod(type, p, steps))
     const moved = compare === 'choose' ? chosen : buildPeriods(type, chosen[0], compare, periods.length).reverse()
-    choices.periods = chosen.map((period) => periodText(type, period))
+    choices.periods = chosen.map((period) => periodText(type, period, fiscal))
 
     // The sorted column stays the same one: the oldest period stays the oldest
     const { sort } = choices
@@ -186,9 +186,9 @@ function fixedForm(query: string, options: FilterOptions, today: string): string
   // This also turns "everything is selected" into "not used", as the report does
   const filters = { ...(checkFilters(choices.filters, options).filters ?? choices.filters) }
   for (const key of LIST_FILTERS) filters[key] = filters[key] && [...filters[key]!].sort()
-  const { view, mode, type, compare, group, hideEmpty, show, columns, sort } = choices
+  const { view, mode, type, compare, fiscal, group, hideEmpty, show, columns, sort } = choices
   // The number of periods is that of the list. It is in the order of the calendar.
-  return JSON.stringify([view, mode, type, compare, periods, dates, filters, group, hideEmpty, show, columns, sort])
+  return JSON.stringify([view, mode, type, compare, fiscal, periods, dates, filters, group, hideEmpty, show, columns, sort])
 }
 
 // Are the choices on the screen other than those of the saved report?

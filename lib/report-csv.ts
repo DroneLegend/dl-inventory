@@ -4,7 +4,7 @@
 // Writes the rows of lib/report-export.ts as text with commas between the cells.
 // -----------------------------------------------------------------------------
 
-import type { ExportCell, NumberKind, ReportExport } from './report-export'
+import type { ExportCell, FileContent, NumberKind } from './report-export'
 
 // The number of decimals of each kind of number: at least, and at most
 const DECIMALS: Record<NumberKind, [number, number]> = {
@@ -34,7 +34,7 @@ function cellText(cell: ExportCell): string {
   }
 }
 
-export function writeCsv({ rows }: ReportExport): string {
+export function writeCsv({ rows }: FileContent): string {
   // The invisible mark at the start tells Excel that the text is UTF-8
   return `\uFEFF${rows.map(({ cells }) => `${cells.map(cellText).join(',')}\r\n`).join('')}`
 }

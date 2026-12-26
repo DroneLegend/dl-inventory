@@ -108,7 +108,8 @@ export function checkTotals({ units, dollars, noCostItems }: MovementTotals): {
 export function buildMovementView(
   items: Item[],
   reports: PeriodReport[],
-  type: PeriodType
+  type: PeriodType,
+  fiscal = 1 // the first month of the fiscal year
 ): MovementView {
   const sorted = [...items].sort((a, b) => a.sku.localeCompare(b.sku))
   const rowsById = reports.map(({ movement }) => new Map(movement.rows.map((row) => [row.itemId, row])))
@@ -123,7 +124,7 @@ export function buildMovementView(
 
     const { failed, explainedDifference } = checkTotals(totals)
     return {
-      ...headingFromPeriod(report, type),
+      ...headingFromPeriod(report, type, fiscal),
       totals,
       failedItems: all.flatMap(({ sku, row }) => {
         const failure = failureOf(row)

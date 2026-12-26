@@ -11,7 +11,7 @@
 // -----------------------------------------------------------------------------
 
 import type { CogsView, ItemCell, LineCell } from './cogs-view'
-import type { Change, ColumnHeading, ValueColumn, ValueRow, ValueView } from './inventory-value'
+import type { Change, ColumnHeading, DollarDecimals, ValueColumn, ValueRow, ValueView } from './inventory-value'
 import { MOVEMENT_COLUMNS, type MovementView, type MovementViewRow } from './movement-view'
 import { columnLabel, isChangeColumn, layoutOf, type Layout } from './report-columns'
 import {
@@ -36,9 +36,10 @@ import type { Period } from './reports'
 // last date of each period, in the same order. For a date they are the same.
 //   layout       the columns to show, in order. Without it, all of them.
 //   notice       which items the filters chose. Only with filters.
+//   startNote    some periods are from before the reporting start date
 //   grouped      the same rows in groups. Only with grouping.
 //   hiddenNote   how many empty items are hidden. Only when hiding them.
-export type FinishedReport = { ranges: Period[]; layout?: Layout; notice?: string } & (
+export type FinishedReport = { ranges: Period[]; layout?: Layout; notice?: string; startNote?: string } & (
   | { kind: 'value'; columns: ValueColumn[]; view: ValueView; grouped?: Grouped<ValueGroup>; hiddenNote?: string }
   | { kind: 'movement'; view: MovementView; grouped?: Grouped<MovementGroup>; hiddenNote?: string }
   | { kind: 'cogs'; view: CogsView }
@@ -63,10 +64,19 @@ export type ExportRow = {
 }
 
 export type ReportExport = {
+  kind: FinishedReport['kind']
   title: string // the name of the view
   rows: ExportRow[]
   nameColumns: number // how many columns there are up to and including Name
+  // For the print layout. The columns after Name belong to a period, or to the
+  // change between periods. Their names in the header start with `name`.
+  columnGroups: ColumnGroup[]
+  stockColumns: number[] // positions of the columns with units in stock
+  headings: string[] // the notes that are a heading of the notes below them
 }
+// What a file needs of it
+export type FileContent = Pick<ReportExport, 'title' | 'rows' | 'nameColumns'>
+export type ColumnGroup = { name: string; columns: number }
 
 // ---- Cells -------------------------------------------------------------------
 
@@ -95,16 +105,26 @@ type Table = {
   rows: ExportRow[] // including the total rows
   notes: string[]
   nameColumns: number
+  columnGroups: ColumnGroup[]
+  stockColumns: number[]
+  headings: string[]
 }
 
 // `runAt` is, for example, "Dec 24, 2026, 3:15 PM". `savedName` is the name of the
-// saved report that is open, if there is one.
-export function buildReportExport(report: FinishedReport, runAt: string, savedName: string | null = null): ReportExport {
+// saved report that is open, if there is one. `decimals` is only for amounts inside
+// a sentence. The cells always hold the exact amount.
+export function buildReportExport(
+  report: FinishedReport, runAt: string, savedName: string | null = null, decimals: DollarDecimals = 2
+): ReportExport {
   const title = VIEW_NAMES[report.kind]
-  const table = buildTable(report)
+  const table = buildTable(report, decimals)
   return {
+    kind: report.kind,
     title,
     nameColumns: table.nameColumns,
+    columnGroups: table.columnGroups,
+    stockColumns: table.stockColumns,
+    headings: table.headings,
     rows: [
       textRow('Drone Legends'),
       textRow(title),
@@ -120,6 +140,7 @@ export function buildReportExport(report: FinishedReport, runAt: string, savedNa
         ],
       })),
       ...(report.notice !== undefined ? [textRow(report.notice)] : []),
+      ...(report.startNote !== undefined ? [textRow(report.startNote)] : []),
       ...table.failures.map((failure) => textRow(`ERROR: ${failure}`)),
       EMPTY_ROW,
       { type: 'header', cells: table.header.map(text) },
@@ -130,11 +151,11 @@ export function buildReportExport(report: FinishedReport, runAt: string, savedNa
   }
 }
 
-function buildTable(report: FinishedReport): Table {
+function buildTable(report: FinishedReport, decimals: DollarDecimals): Table {
   const layout = layoutOf(report.kind, report.layout, report.ranges.length)
   switch (report.kind) {
-    case 'value': return finishItemTable(valueTable(report.columns, report.view, layout, report.grouped), report)
-    case 'movement': return finishItemTable(movementTable(report.view, layout, report.grouped), report)
+    case 'value': return finishItemTable(valueTable(report.columns, report.view, layout, report.grouped), report, decimals)
+    case 'movement': return finishItemTable(movementTable(report.view, layout, decimals, report.grouped), report, decimals)
     case 'cogs': return cogsTable(report.view, layout)
   }
 }
@@ -152,7 +173,8 @@ type ItemTable = Omit<Table, 'rows' | 'nameColumns'> & {
 // type", which lets a reader keep one kind of row, so nothing is added twice.
 function finishItemTable(
   { items, total, groups, ...table }: ItemTable,
-  { grouped, hiddenNote }: { grouped?: Grouped<unknown>; hiddenNote?: string }
+  { grouped, hiddenNote }: { grouped?: Grouped<unknown>; hiddenNote?: string },
+  decimals: DollarDecimals
 ): Table {
   const notes = [...table.notes, ...(hiddenNote !== undefined ? [hiddenNote] : [])]
   if (!groups || !grouped) return { ...table, notes, rows: [...items, total], nameColumns: 2 }
@@ -160,7 +182,7 @@ function finishItemTable(
   return {
     ...table,
     notes,
-    failures: [...table.failures, ...groupFailures(grouped.problems)],
+    failures: [...table.failures, ...groupFailures(grouped.problems, decimals)],
     header: ['Group', 'Row type', ...table.header],
     rows: [
       ...groups.flatMap((group): ExportRow[] => [
@@ -173,8 +195,18 @@ function finishItemTable(
       { type: 'total', cells: [null, text('Total'), null, ...total.cells.slice(1)] },
     ],
     nameColumns: 4,
+    stockColumns: table.stockColumns.map((position) => position + 2), // after the two new columns
   }
 }
+
+// The positions of the columns with units in stock, given which of the columns
+// of a period they are and how many columns stand before the first period
+const stockPositions = (names: string[], stockNames: string[], periodCount: number, before: number) =>
+  Array.from({ length: periodCount }, (_, i) => i).flatMap((i) =>
+    names.flatMap((name, j) => (stockNames.includes(name) ? [before + i * names.length + j] : [])))
+
+const periodGroups = (periods: ColumnHeading[], columns: number): ColumnGroup[] =>
+  columns === 0 ? [] : periods.map(({ name }) => ({ name, columns }))
 
 // Each column name for each period: "November 2026 Units", ...
 const periodHeaders = (periods: ColumnHeading[], names: string[]) =>
@@ -229,6 +261,12 @@ function valueTable(
       ...periodHeaders(columns, periodKeys.map((key) => VALUE_NAMES[key])),
       ...(totalChange ? changeKeys.map((key) => VALUE_NAMES[key]) : []),
     ],
+    columnGroups: [
+      ...periodGroups(columns, periodKeys.length),
+      ...(totalChange && changeKeys.length > 0 ? [{ name: 'Change', columns: changeKeys.length }] : []),
+    ],
+    stockColumns: stockPositions(periodKeys, ['units'], columns.length, 2),
+    headings: [],
     items: rows.map(itemRow),
     total: {
       type: 'total',
@@ -258,7 +296,7 @@ function valueTable(
 
 type MovementColumn = (typeof MOVEMENT_COLUMNS)[number]['key']
 
-function movementTable(view: MovementView, layout: Layout, grouped?: Grouped<MovementGroup>): ItemTable {
+function movementTable(view: MovementView, layout: Layout, decimals: DollarDecimals, grouped?: Grouped<MovementGroup>): ItemTable {
   const { periods, rows, totals } = view
   const showUnits = layout.show !== 'dollars'
   const showDollars = layout.show !== 'units'
@@ -293,8 +331,11 @@ function movementTable(view: MovementView, layout: Layout, grouped?: Grouped<Mov
 
   return {
     periods,
-    failures: movementFailures(view),
+    failures: movementFailures(view, decimals),
     header: ['SKU', 'Name', ...periodHeaders(periods, columnNames)],
+    columnGroups: periodGroups(periods, columnNames.length),
+    stockColumns: stockPositions(columnNames, ['Opening units', 'Closing units'], periods.length, 2),
+    headings: periods.map((period) => period.name),
     items: rows.map(itemRow),
     total: {
       type: 'total',
@@ -312,7 +353,7 @@ function movementTable(view: MovementView, layout: Layout, grouped?: Grouped<Mov
       subtotal: group.cells.flatMap((cells) => periodCells((key) => cells[key], () => group.isExcluded)),
     })),
     notes: periods.flatMap((period) => {
-      const { lines, warning } = movementNotes(period)
+      const { lines, warning } = movementNotes(period, decimals)
       return [period.name, ...lines, ...(warning !== null ? [warning] : [])]
     }),
   }
@@ -320,7 +361,10 @@ function movementTable(view: MovementView, layout: Layout, grouped?: Grouped<Mov
 
 // ---- COGS by report line -----------------------------------------------------
 
-// "Row type" lets a reader keep only one kind of row, so nothing is added twice
+// "Row type" lets a reader keep only one kind of row, so nothing is added twice.
+// The print layout uses these words to tell the rows apart.
+export const COGS_ROW_TYPES = { line: 'Line', item: 'Item', total: 'Section total' } as const
+
 function cogsTable(view: CogsView, layout: Layout): Table {
   const { periods, sections } = view
   // The count of items with no cost belongs to the dollars, so it comes and goes
@@ -360,19 +404,19 @@ function cogsTable(view: CogsView, layout: Layout): Table {
       ...section.lines.flatMap((line): ExportRow[] => [
         {
           type: 'item',
-          cells: [text(section.title), text('Line'), text(line.name), null, null, ...line.cells.flatMap(lineCells)],
+          cells: [text(section.title), text(COGS_ROW_TYPES.line), text(line.name), null, null, ...line.cells.flatMap(lineCells)],
         },
         ...line.items.map((item): ExportRow => ({
           type: 'item',
           cells: [
-            text(section.title), text('Item'), text(line.name), text(item.sku), text(item.name),
+            text(section.title), text(COGS_ROW_TYPES.item), text(line.name), text(item.sku), text(item.name),
             ...item.cells.flatMap(itemCells),
           ],
         })),
       ]),
       {
         type: 'total',
-        cells: [text(section.title), text('Section total'), null, null, null, ...section.totals.flatMap(lineCells)],
+        cells: [text(section.title), text(COGS_ROW_TYPES.total), null, null, null, ...section.totals.flatMap(lineCells)],
       },
     ]
   })
@@ -384,6 +428,9 @@ function cogsTable(view: CogsView, layout: Layout): Table {
       'Section', 'Row type', 'Report line', 'SKU', 'Name',
       ...periodHeaders(periods, arrangeNames),
     ],
+    columnGroups: periodGroups(periods, arrangeNames.length),
+    stockColumns: [], // only movements
+    headings: cogsLeftOutNotes(view).map(({ heading }) => heading),
     rows,
     notes: [
       SEPARATE_SECTIONS_NOTE,
@@ -405,10 +452,15 @@ function unitCost({ dollars, averageUnitCost, isExcluded }: ItemCell, isCostChan
 
 // Example: "DL Inventory value 2026-11-01 to 2026-12-26.xlsx". It holds only
 // letters, digits, spaces and dashes, so every computer accepts it.
-export function exportFileName({ kind, ranges }: FinishedReport, extension: 'xlsx' | 'csv'): string {
+export function exportFileName(report: FinishedReport, extension: 'xlsx' | 'csv'): string {
+  return `${exportTitle(report)}.${extension}`
+}
+
+// The same without its ending
+export function exportTitle({ kind, ranges }: FinishedReport): string {
   // 'YYYY-MM-DD' text sorts by date
   const first = ranges.map((range) => range.start).sort()[0]
   const last = ranges.map((range) => range.end).sort()[ranges.length - 1]
   const dates = first === last ? first : `${first} to ${last}`
-  return `DL ${VIEW_NAMES[kind]} ${dates}.${extension}`
+  return `DL ${VIEW_NAMES[kind]} ${dates}`
 }

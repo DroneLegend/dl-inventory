@@ -9,14 +9,43 @@
 // -----------------------------------------------------------------------------
 
 import type { CogsView } from './cogs-view'
-import { formatDollars, formatUnits, type ColumnNotes, type ValueColumn, type ValueView } from './inventory-value'
+import { formatDollars, formatUnits, type ColumnNotes, type DollarDecimals, type ValueColumn, type ValueView } from './inventory-value'
 import type { Difference, MovementPeriod, MovementView } from './movement-view'
+import type { FinishedReport } from './report-export'
 import type { GroupProblem } from './report-groups'
 
 // "1 item", "2 items"
 const countItems = (count: number) => `${count} ${count === 1 ? 'item' : 'items'}`
 // " (ABC-001, ABC-002)", or nothing without SKUs
 const listSkus = (skus: string[]) => (skus.length > 0 ? ` (${skus.join(', ')})` : '')
+
+// `decimals` is how the page and the print layout show dollar amounts. The files
+// always have 2.
+
+// ---- Settings ----------------------------------------------------------------
+
+// Said once if a period or date starts before the reporting start date
+export function startDateNote(ranges: { start: string }[], startDate: string | null): string | null {
+  // 'YYYY-MM-DD' text sorts by date
+  if (startDate === null || !ranges.some(({ start }) => start < startDate)) return null
+  const [year, month, day] = startDate.split('-').map(Number)
+  const date = new Date(Date.UTC(year, month - 1, day)).toLocaleDateString('en-US', {
+    timeZone: 'UTC', year: 'numeric', month: 'long', day: 'numeric',
+  })
+  return `Reporting starts on ${date}. Earlier periods can have missing costs.`
+}
+
+// Only if the report shows dollar amounts
+export function roundingNote(report: FinishedReport, decimals: DollarDecimals): string | null {
+  if (decimals !== 0) return null
+  const { layout } = report
+  const hasDollars = layout === undefined || (report.kind === 'movement'
+    ? layout.show !== 'units'
+    : layout.columns.some((key) => key === 'value' || key === 'changeValue' || key === 'totalCost'))
+  return hasDollars
+    ? 'Amounts are rounded to whole dollars, so totals can differ slightly from the sum of the rows.'
+    : null
+}
 
 // Every "Failures" function returns the lines of the red box: first the message,
 // then where the problem is. The list is empty when nothing failed.
@@ -62,21 +91,21 @@ export function partlyKnownNote(columns: ValueColumn[], { partlyKnownSkus }: Val
 // ---- Movement ----------------------------------------------------------------
 
 // Example: "units +5, dollars -$12.00"
-function describeDifference({ units, dollars }: Difference): string {
+function describeDifference({ units, dollars }: Difference, decimals: DollarDecimals): string {
   return [
     ...(units !== null ? [`units ${formatUnits(units, true)}`] : []),
-    ...(dollars !== null ? [`dollars ${formatDollars(dollars, true)}`] : []),
+    ...(dollars !== null ? [`dollars ${formatDollars(dollars, true, decimals)}`] : []),
   ].join(', ')
 }
 
-export function movementFailures({ periods, hasFailures }: MovementView): string[] {
+export function movementFailures({ periods, hasFailures }: MovementView, decimals: DollarDecimals = 2): string[] {
   if (!hasFailures) return []
   return [
     'This report does not balance, so do not rely on the numbers in red. Each difference is Closing minus what the formula gives.',
     ...periods.flatMap(({ name, failedItems, failedTotals }) => {
       const problems = [
-        ...failedItems.map((item) => `${item.sku} (${describeDifference(item)})`),
-        ...(failedTotals ? [`totals row (${describeDifference(failedTotals)})`] : []),
+        ...failedItems.map((item) => `${item.sku} (${describeDifference(item, decimals)})`),
+        ...(failedTotals ? [`totals row (${describeDifference(failedTotals, decimals)})`] : []),
       ]
       return problems.length > 0 ? [`${name}: ${problems.join(', ')}`] : []
     }),
@@ -86,7 +115,7 @@ export function movementFailures({ periods, hasFailures }: MovementView): string
 // The notes of one period. `warning` is null when the dollar totals add up.
 export function movementNotes({
   noCostItems, noCostSkus, excludedItems, excludedSkus, firstCostSkus, explainedDifference,
-}: MovementPeriod): { lines: string[]; warning: string | null } {
+}: MovementPeriod, decimals: DollarDecimals = 2): { lines: string[]; warning: string | null } {
   const firstCost = `${countItems(firstCostSkus.length)} with dollars not checked, because the first cost came during the period${listSkus(firstCostSkus)}.`
   return {
     lines: [
@@ -97,17 +126,17 @@ export function movementNotes({
     warning:
       explainedDifference === null
         ? null
-        : `The dollar totals do not add up, because the items with no cost are missing from some of them. Closing differs from the formula by ${formatDollars(explainedDifference, true)}.`,
+        : `The dollar totals do not add up, because the items with no cost are missing from some of them. Closing differs from the formula by ${formatDollars(explainedDifference, true, decimals)}.`,
   }
 }
 
 // ---- Groups ------------------------------------------------------------------
 
-export function groupFailures(problems: GroupProblem[]): string[] {
+export function groupFailures(problems: GroupProblem[], decimals: DollarDecimals = 2): string[] {
   if (problems.length === 0) return []
   return [
     'The subtotals do not add up to the grand total, so do not rely on them. Each difference is the grand total minus the subtotals.',
-    ...problems.map((problem) => `${problem.place}: ${describeDifference(problem)}`),
+    ...problems.map((problem) => `${problem.place}: ${describeDifference(problem, decimals)}`),
   ]
 }
 

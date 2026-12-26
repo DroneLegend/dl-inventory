@@ -2,7 +2,7 @@
 // Settings Page
 // -----------------------------------------------------------------------------
 // Lets admins manage receiving sets, shipment and adjustment reasons, product
-// lines, report line names and the locked period. Text on this page is in English only.
+// lines, report line names, the locked period and the report settings. Text on this page is in English only.
 // -----------------------------------------------------------------------------
 
 import { requireActiveAdmin } from '@/lib/auth'
@@ -13,6 +13,8 @@ import ReasonsSection from '@/components/settings/reasons-section'
 import ProductLinesSection from '@/components/settings/product-lines-section'
 import ReportLinesSection, { type ReportLineRow } from '@/components/settings/report-lines-section'
 import PeriodLockSection, { type LockChange } from '@/components/settings/period-lock-section'
+import ReportSettingsSection from '@/components/settings/report-settings-section'
+import { loadReportSettings } from '@/lib/report-settings-data'
 import { REPORT_LINE_LIST_ID } from '@/components/settings/settings-ui'
 
 export const metadata = {
@@ -25,9 +27,9 @@ export default async function SettingsPage() {
 
   const supabase = await createClient()
 
-  // Fetch everything the five sections need, all at once
+  // Fetch everything the sections need, all at once
   const [
-    setsResult, itemsResult, reasonsResult, productLinesResult, kitTypesResult, lockResult, lockLogResult,
+    setsResult, itemsResult, reasonsResult, productLinesResult, kitTypesResult, lockResult, lockLogResult, reportSettings,
   ] = await Promise.all([
 
     // Receiving sets with their items, also retired ones
@@ -68,6 +70,9 @@ export default async function SettingsPage() {
       .from('period_lock_log')
       .select('id, old_date, new_date, changed_at, profiles(full_name, email)')
       .order('changed_at', { ascending: false }),
+
+    // If this fails, only its own section says so
+    loadReportSettings(),
   ])
 
   // Stop if anything failed to load. Showing "Nothing is locked" or an empty
@@ -107,7 +112,7 @@ export default async function SettingsPage() {
       <div>
         <h2 className="text-2xl font-bold text-slate-800">Settings</h2>
         <p className="text-slate-500 mt-1">
-          Manage receiving sets, reasons, product lines, report line names and the locked period.
+          Manage receiving sets, reasons, product lines, report line names, the locked period and the report settings.
         </p>
       </div>
 
@@ -127,6 +132,7 @@ export default async function SettingsPage() {
         lockedThrough={lockResult.data?.locked_through ?? null}
         history={(lockLogResult.data ?? []) as unknown as LockChange[]}
       />
+      <ReportSettingsSection settings={reportSettings.settings} loadError={reportSettings.error} />
 
     </div>
   )

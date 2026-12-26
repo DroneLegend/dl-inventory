@@ -2,7 +2,7 @@
 // Run a Report (server only)
 // -----------------------------------------------------------------------------
 // Reads the choices from the page address, loads the data and builds the chosen
-// view. The Reports page and the export both use this, so they can never show
+// view. The Reports page, the export and the print layout all use this, so they can never show
 // different numbers. This file only reads.
 // -----------------------------------------------------------------------------
 
@@ -12,7 +12,9 @@ import { loadReportData } from '@/lib/report-data'
 import type { FinishedReport } from '@/lib/report-export'
 import { buildFilterOptions, type FilterOptions } from '@/lib/report-filters'
 import type { ReportLinks } from '@/lib/report-links'
+import { startDateNote } from '@/lib/report-notes'
 import { parseReportSearch, type RawSearchParams, type ReportChoices } from '@/lib/report-periods'
+import type { ReportSettings } from '@/lib/report-settings'
 
 export type ReportRun = {
   choices: ReportChoices
@@ -29,8 +31,10 @@ const LOAD_ERROR = 'The report data could not be loaded. Reload the page to try 
 
 // `problems` are those found before, such as a saved report that does not exist.
 // If there are any, the report has no numbers.
-export async function runReport(params: RawSearchParams, today: string, problems: string[] = []): Promise<ReportRun> {
-  const { choices, periods, dates, errors: addressErrors } = parseReportSearch(params, today)
+export async function runReport(
+  params: RawSearchParams, today: string, settings: ReportSettings, problems: string[] = []
+): Promise<ReportRun> {
+  const { choices, periods, dates, errors: addressErrors } = parseReportSearch(params, today, settings.start)
   const errors = [...problems, ...addressErrors]
 
   // Also when the choices are not valid, because the form shows the lists of
@@ -46,5 +50,7 @@ export async function runReport(params: RawSearchParams, today: string, problems
   const runAt = formatTimestamp(new Date().toISOString())
   const built = buildReport({ data, options, choices, periods, dates, today })
   if (built.error !== null) return { ...refuse('invalid', [built.error]), choices: built.choices }
-  return { choices: built.choices, today, options, report: built.report, links: built.links, runAt, problem: null }
+  const startNote = startDateNote(built.report.ranges, settings.startDate)
+  const report = startNote === null ? built.report : { ...built.report, startNote }
+  return { choices: built.choices, today, options, report, links: built.links, runAt, problem: null }
 }

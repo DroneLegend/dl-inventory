@@ -27,14 +27,15 @@ import {
   TotalCells,
   TransactionsLink,
   Units,
+  type FormatAmount,
   type SortLink,
 } from '@/components/reports/table-parts'
 import { formatUnitCost } from '@/lib/costs'
 import {
-  formatDollars,
   formatPercent,
   formatUnits,
   type Change,
+  type DollarDecimals,
   type ValueColumn,
   type ValueRow,
   type ValueView,
@@ -50,7 +51,7 @@ const CHANGE_LABELS: Record<string, string> = {
   changeUnits: 'Units', changeValue: 'Value', changePercent: 'Value %',
 }
 
-export default function InventoryValueTable({ columns, view, layout, grouped, links, sortLink, runAt }: {
+export default function InventoryValueTable({ columns, view, layout, grouped, links, sortLink, runAt, formatAmount, decimals }: {
   columns: ValueColumn[]
   view: ValueView
   layout: Layout
@@ -58,12 +59,14 @@ export default function InventoryValueTable({ columns, view, layout, grouped, li
   links: ReportLinks
   sortLink: SortLink
   runAt: string // for example "Dec 24, 2026, 3:15 PM"
+  formatAmount: FormatAmount
+  decimals: DollarDecimals // for amounts inside a sentence
 }) {
   const { rows, totals, totalChange, notes } = view
   const first = columns[0]
   const last = columns[columns.length - 1]
   const failures = valueFailures(columns, view)
-  const groupProblems = groupFailures(grouped?.problems ?? [])
+  const groupProblems = groupFailures(grouped?.problems ?? [], decimals)
   const partlyKnown = partlyKnownNote(columns, view)
   // The columns of each period, and the change columns at the end
   const periodKeys = layout.columns.filter((key) => !isChangeColumn('value', key))
@@ -71,7 +74,8 @@ export default function InventoryValueTable({ columns, view, layout, grouped, li
   const numberColumns = columns.length * periodKeys.length + changeKeys.length
 
   const itemRow = (row: ValueRow) => (
-    <ItemRow key={row.itemId} row={row} columns={columns} periodKeys={periodKeys} changeKeys={changeKeys} links={links} />
+    <ItemRow key={row.itemId} row={row} columns={columns} periodKeys={periodKeys} changeKeys={changeKeys} links={links}
+             formatAmount={formatAmount} />
   )
 
   return (
@@ -115,13 +119,13 @@ export default function InventoryValueTable({ columns, view, layout, grouped, li
                   <PeriodCells key={columns[i].key} keys={periodKeys} periodIndex={i}>
                     {(key) => (
                       <TotalCell column={key} units={units} dollars={dollars} isExcluded={group.isExcluded}
-                                 noCostItems={noCostItems} />
+                                 noCostItems={noCostItems} formatAmount={formatAmount} />
                     )}
                   </PeriodCells>
                 ))}
                 {group.change && (
                   <ChangeCells keys={changeKeys} change={group.change.change} isExcluded={group.isExcluded}
-                               noCostItems={group.change.noCostItems} />
+                               noCostItems={group.change.noCostItems} formatAmount={formatAmount} />
                 )}
               </SubtotalRow>
             </tbody>
@@ -139,13 +143,13 @@ export default function InventoryValueTable({ columns, view, layout, grouped, li
             {columns.map((column, i) => (
               <PeriodCells key={column.key} keys={periodKeys} periodIndex={i} className="bg-slate-50">
                 {(key) => (
-                  <TotalCell column={key} units={column.totals.units} {...totals[i]} noCostItems={0} />
+                  <TotalCell column={key} units={column.totals.units} {...totals[i]} noCostItems={0} formatAmount={formatAmount} />
                 )}
               </PeriodCells>
             ))}
             {totalChange && (
               <ChangeCells keys={changeKeys} change={totalChange}
-                           isExcluded={totals.every((total) => total.isExcluded)} />
+                           isExcluded={totals.every((total) => total.isExcluded)} formatAmount={formatAmount} />
             )}
           </tr>
         </tfoot>
@@ -169,12 +173,13 @@ export default function InventoryValueTable({ columns, view, layout, grouped, li
 
 // One item, with every period or date. Units and value are links to the
 // transactions through the end of the period.
-function ItemRow({ row, columns, periodKeys, changeKeys, links }: {
+function ItemRow({ row, columns, periodKeys, changeKeys, links, formatAmount }: {
   row: ValueRow
   columns: ValueColumn[]
   periodKeys: ColumnKey[]
   changeKeys: ColumnKey[]
   links: ReportLinks
+  formatAmount: FormatAmount
 }) {
   return (
     <tr className="[&>*]:border-b [&>*]:border-slate-100">
@@ -196,45 +201,47 @@ function ItemRow({ row, columns, periodKeys, changeKeys, links }: {
                   </TransactionsLink>
                 )
               }
-              const value = <Amount amount={cell.value} isExcluded={cell.isExcluded} format={formatDollars} />
+              const value = <Amount amount={cell.value} isExcluded={cell.isExcluded} format={formatAmount} />
               // "No cost" and "Excluded" are not links
               return cell.value === null || cell.isExcluded ? value : (
-                <TransactionsLink href={href} value={formatDollars(cell.value)} about={about(key)}>{value}</TransactionsLink>
+                <TransactionsLink href={href} value={formatAmount(cell.value)} about={about(key)}>{value}</TransactionsLink>
               )
             }}
           </PeriodCells>
         )
       })}
-      {row.change && <ChangeCells keys={changeKeys} change={row.change} isExcluded={row.isExcluded} />}
+      {row.change && <ChangeCells keys={changeKeys} change={row.change} isExcluded={row.isExcluded} formatAmount={formatAmount} />}
     </tr>
   )
 }
 
 // One number of a subtotal or the total. The unit cost stays empty, because
 // different items are mixed.
-function TotalCell({ column, units, dollars, isExcluded, noCostItems }: {
+function TotalCell({ column, units, dollars, isExcluded, noCostItems, formatAmount }: {
   column: ColumnKey
   units: number
   dollars: number | null
   isExcluded: boolean
   noCostItems: number // only for a subtotal
+  formatAmount: FormatAmount
 }) {
   if (column === 'unitCost') return null
   if (column === 'units') return <Units units={units} />
   return (
     <>
-      <Amount amount={dollars} isExcluded={isExcluded} format={formatDollars} />
+      <Amount amount={dollars} isExcluded={isExcluded} format={formatAmount} />
       <NoCostNote dollars={dollars} noCostItems={noCostItems} />
     </>
   )
 }
 
 // The change columns at the end of a row
-function ChangeCells({ keys, change, isExcluded, noCostItems = 0 }: {
+function ChangeCells({ keys, change, isExcluded, noCostItems = 0, formatAmount }: {
   keys: ColumnKey[]
   change: Change
   isExcluded: boolean
   noCostItems?: number // only for the subtotal of a group
+  formatAmount: FormatAmount
 }) {
   return (
     <>
@@ -243,7 +250,7 @@ function ChangeCells({ keys, change, isExcluded, noCostItems = 0 }: {
           {key === 'changeUnits' && formatUnits(change.units, true)}
           {key === 'changeValue' && (
             <>
-              <Amount amount={change.value} isExcluded={isExcluded} format={(value) => formatDollars(value, true)} />
+              <Amount amount={change.value} isExcluded={isExcluded} format={(value) => formatAmount(value, true)} />
               <NoCostNote dollars={change.value} noCostItems={noCostItems} />
             </>
           )}

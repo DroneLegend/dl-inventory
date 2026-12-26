@@ -23,11 +23,12 @@ import {
   TableBox,
   TransactionsLink,
   WideCell,
+  type FormatAmount,
   type SortLink,
 } from '@/components/reports/table-parts'
 import type { CogsPeriod, CogsView, ItemCell, LineCell, SectionKey } from '@/lib/cogs-view'
 import { formatUnitCost } from '@/lib/costs'
-import { formatDollars, formatUnits } from '@/lib/inventory-value'
+import { formatUnits } from '@/lib/inventory-value'
 import { columnLabel, type ColumnKey, type Layout } from '@/lib/report-columns'
 import type { ReportLinks } from '@/lib/report-links'
 import { cogsFailures, cogsLeftOutNotes, SEPARATE_SECTIONS_NOTE, unclassifiedNote } from '@/lib/report-notes'
@@ -38,12 +39,13 @@ const showsSign = (section: SectionKey) => section !== 'shipments'
 // A cost change moves no units
 const hasUnits = (section: SectionKey) => section !== 'costChange'
 
-export default function CogsTable({ view, layout, links, sortLink, runAt }: {
+export default function CogsTable({ view, layout, links, sortLink, runAt, formatAmount }: {
   view: CogsView
   layout: Layout
   links: ReportLinks
   sortLink: SortLink
   runAt: string // for example "Dec 24, 2026, 3:15 PM"
+  formatAmount: FormatAmount
 }) {
   const { periods, sections, hasFailures } = view
   const unclassified = unclassifiedNote(view)
@@ -95,14 +97,14 @@ export default function CogsTable({ view, layout, links, sortLink, runAt }: {
                     <WideCell scope="row" className={line.isUnclassified ? 'bg-amber-100' : 'bg-white'}>
                       <LineButton lineKey={line.key}>{line.name}</LineButton>
                     </WideCell>
-                    <LineCells cells={line.cells} section={section.key} periods={periods} keys={keys}
+                    <LineCells cells={line.cells} section={section.key} periods={periods} keys={keys} formatAmount={formatAmount}
                                link={{ name: line.name, hrefOf: (i) => links.cogs(section.key, line.name, null, i) }} />
                   </tr>
                   <LineItems lineKey={line.key}>
                     {line.items.map((item) => (
                       <tr key={item.itemId} className="text-slate-600 [&>*]:border-b [&>*]:border-slate-100">
                         <ItemCells sku={item.sku} name={item.name} />
-                        <ItemNumberCells cells={item.cells} section={section.key} periods={periods} keys={keys}
+                        <ItemNumberCells cells={item.cells} section={section.key} periods={periods} keys={keys} formatAmount={formatAmount}
                                          link={{
                                            name: `${item.sku}, ${line.name}`,
                                            hrefOf: (i) => links.cogs(section.key, line.name, item.itemId, i),
@@ -115,7 +117,7 @@ export default function CogsTable({ view, layout, links, sortLink, runAt }: {
 
               <tr className="bg-slate-50 font-semibold text-slate-800 [&>*]:border-t [&>*]:border-t-slate-300">
                 <WideCell scope="row" className="bg-slate-50">{section.totalLabel}</WideCell>
-                <LineCells cells={section.totals} section={section.key} periods={periods} keys={keys} />
+                <LineCells cells={section.totals} section={section.key} periods={periods} keys={keys} formatAmount={formatAmount} />
               </tr>
             </tbody>
           ))}
@@ -144,6 +146,7 @@ type CellsProps<T> = {
   section: SectionKey
   periods: CogsPeriod[]
   keys: ColumnKey[]
+  formatAmount: FormatAmount
   // Where the numbers of each period go. A total has no links.
   link?: { name: string; hrefOf: (periodIndex: number) => string | null }
 }
@@ -217,8 +220,8 @@ function SectionUnits(props: CellProps) {
 }
 
 function Dollars(props: CellProps) {
-  const { cell: { dollars, isExcluded }, section, periodIndex, link } = props
-  const format = (amount: number) => formatDollars(amount, showsSign(section))
+  const { cell: { dollars, isExcluded }, section, periodIndex, link, formatAmount } = props
+  const format = (amount: number) => formatAmount(amount, showsSign(section))
   const amount = <Amount amount={dollars} isExcluded={isExcluded} format={format} />
   // "No cost" and "Excluded" are not links
   if (!link || dollars === null || isExcluded) return amount

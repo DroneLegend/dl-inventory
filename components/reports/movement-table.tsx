@@ -23,9 +23,10 @@ import {
   TotalCells,
   TransactionsLink,
   Units,
+  type FormatAmount,
   type SortLink,
 } from '@/components/reports/table-parts'
-import { formatDollars, formatUnits } from '@/lib/inventory-value'
+import { formatUnits, type DollarDecimals } from '@/lib/inventory-value'
 import {
   type MovementPeriod,
   type MovementView,
@@ -37,23 +38,25 @@ import type { ReportLinks } from '@/lib/report-links'
 import { groupFailures, movementFailures, movementNotes } from '@/lib/report-notes'
 import { cn } from '@/lib/utils'
 
-export default function MovementTable({ view, layout, grouped, links, sortLink, runAt }: {
+export default function MovementTable({ view, layout, grouped, links, sortLink, runAt, formatAmount, decimals }: {
   view: MovementView
   layout: Layout
   grouped?: Grouped<MovementGroup> // only when the rows are in groups
   links: ReportLinks
   sortLink: SortLink
   runAt: string // for example "Dec 24, 2026, 3:15 PM"
+  formatAmount: FormatAmount
+  decimals: DollarDecimals // for amounts inside a sentence
 }) {
   const { periods, rows, totals, hasFailures } = view
   const { show } = layout
   const keys = layout.columns.filter(isMovementColumn)
-  const groupProblems = groupFailures(grouped?.problems ?? [])
+  const groupProblems = groupFailures(grouped?.problems ?? [], decimals)
   const numberColumns = periods.length * keys.length
   const totalsFailed = periods.some((period) => period.failedTotals !== null)
 
   const itemRow = (row: MovementViewRow) => (
-    <ItemRow key={row.itemId} row={row} periods={periods} keys={keys} show={show} links={links} />
+    <ItemRow key={row.itemId} row={row} periods={periods} keys={keys} show={show} links={links} formatAmount={formatAmount} />
   )
 
   return (
@@ -65,7 +68,7 @@ export default function MovementTable({ view, layout, grouped, links, sortLink, 
       </p>
 
       {hasFailures ? (
-        <FailureBox lines={movementFailures(view)} />
+        <FailureBox lines={movementFailures(view, decimals)} />
       ) : (
         <p className="text-sm text-green-700">Every item that could be checked balances.</p>
       )}
@@ -92,7 +95,8 @@ export default function MovementTable({ view, layout, grouped, links, sortLink, 
               <SubtotalRow name={group.name}>
                 {group.cells.map((cells, i) => (
                   <PeriodCells key={periods[i].key} keys={keys} periodIndex={i}>
-                    {(key) => <MovementCell column={key} show={show} {...cells[key]} isExcluded={group.isExcluded} />}
+                    {(key) => <MovementCell column={key} show={show} {...cells[key]} isExcluded={group.isExcluded}
+                                            formatAmount={formatAmount} />}
                   </PeriodCells>
                 ))}
               </SubtotalRow>
@@ -111,7 +115,8 @@ export default function MovementTable({ view, layout, grouped, links, sortLink, 
             {periods.map((period, i) => (
               <PeriodCells key={period.key} keys={keys} periodIndex={i}>
                 {(key) => (
-                  <MovementCell column={key} show={show} units={period.totals.units[key]} {...totals[i][key]} noCostItems={0} />
+                  <MovementCell column={key} show={show} units={period.totals.units[key]} {...totals[i][key]} noCostItems={0}
+                                formatAmount={formatAmount} />
                 )}
               </PeriodCells>
             ))}
@@ -121,7 +126,7 @@ export default function MovementTable({ view, layout, grouped, links, sortLink, 
 
       {/* What the dollar totals leave out, and what could not be checked */}
       <div className="space-y-3 text-sm text-slate-600">
-        {periods.map((period) => <PeriodNotes key={period.key} period={period} />)}
+        {periods.map((period) => <PeriodNotes key={period.key} period={period} decimals={decimals} />)}
       </div>
     </section>
   )
@@ -134,12 +139,13 @@ const isMovementColumn = (key: ColumnKey): key is MovementColumn & ColumnKey<'mo
   isColumn('movement', key)
 
 // One item, with every period
-function ItemRow({ row, periods, keys, show, links }: {
+function ItemRow({ row, periods, keys, show, links, formatAmount }: {
   row: MovementViewRow
   periods: MovementPeriod[]
   keys: MovementColumn[]
   show: Show
   links: ReportLinks
+  formatAmount: FormatAmount
 }) {
   return (
     <tr className={cn('[&>*]:border-b [&>*]:border-slate-100', row.isFailed && 'bg-red-50 text-red-700')}>
@@ -149,7 +155,7 @@ function ItemRow({ row, periods, keys, show, links }: {
           {(key) => (
             <MovementCell
               column={key} show={show} units={cell.units[key]} dollars={cell.dollars[key]}
-              isExcluded={cell.isExcluded} noCostItems={0}
+              isExcluded={cell.isExcluded} noCostItems={0} formatAmount={formatAmount}
               link={{
                 href: links.movement(row.itemId, key, i),
                 about: `${row.sku}, ${columnLabel('movement', key).toLowerCase()}, ${periods[i].name}`,
@@ -165,11 +171,12 @@ function ItemRow({ row, periods, keys, show, links }: {
 // One cell: units, with the dollars below them, or only one of the two. Only an
 // item has a link, and only the subtotals of groups say how many items have no
 // cost.
-function MovementCell({ column, show, units, dollars, isExcluded, noCostItems, link }: Subtotal & {
+function MovementCell({ column, show, units, dollars, isExcluded, noCostItems, link, formatAmount }: Subtotal & {
   column: MovementColumn
   show: Show
   isExcluded: boolean
   link?: { href: string | null; about: string }
+  formatAmount: FormatAmount
 }) {
   const isBalance = column === 'opening' || column === 'closing'
   // These two can go either way, so they always show a plus or minus sign
@@ -178,7 +185,7 @@ function MovementCell({ column, show, units, dollars, isExcluded, noCostItems, l
     link ? <TransactionsLink {...link} value={value}>{content}</TransactionsLink> : content
 
   const amount = (
-    <Amount amount={dollars} isExcluded={isExcluded} format={(value) => formatDollars(value, showSign)} />
+    <Amount amount={dollars} isExcluded={isExcluded} format={(value) => formatAmount(value, showSign)} />
   )
   return (
     <>
@@ -195,7 +202,7 @@ function MovementCell({ column, show, units, dollars, isExcluded, noCostItems, l
         // Small below the units, but not on its own
         <div className={show === 'both' ? 'text-xs font-normal' : undefined}>
           {/* "No cost" and "Excluded" are not links */}
-          {dollars === null || isExcluded ? amount : linked(formatDollars(dollars, showSign), amount)}
+          {dollars === null || isExcluded ? amount : linked(formatAmount(dollars, showSign), amount)}
         </div>
       )}
       {show !== 'units' && <NoCostNote dollars={dollars} noCostItems={noCostItems} />}
@@ -203,8 +210,8 @@ function MovementCell({ column, show, units, dollars, isExcluded, noCostItems, l
   )
 }
 
-function PeriodNotes({ period }: { period: MovementPeriod }) {
-  const { lines, warning } = movementNotes(period)
+function PeriodNotes({ period, decimals }: { period: MovementPeriod; decimals: DollarDecimals }) {
+  const { lines, warning } = movementNotes(period, decimals)
   return (
     <div className="space-y-1">
       <p className="font-medium text-slate-800">{period.name}</p>

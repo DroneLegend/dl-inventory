@@ -20,14 +20,17 @@ import MovementTable from '@/components/reports/movement-table'
 import PeriodPicker from '@/components/reports/period-picker'
 import SaveReport from '@/components/reports/save-report'
 import SavedReports from '@/components/reports/saved-reports'
-import type { SortLink } from '@/components/reports/table-parts'
+import type { FormatAmount, SortLink } from '@/components/reports/table-parts'
 import { requireActiveAdmin } from '@/lib/auth'
 import { todayInEastern } from '@/lib/dates'
+import { formatDollars, type DollarDecimals } from '@/lib/inventory-value'
 import { layoutOf } from '@/lib/report-columns'
 import type { FinishedReport } from '@/lib/report-export'
 import type { ReportLinks } from '@/lib/report-links'
-import { buildExportHref, buildReportsHref, choicesToQuery, type RawSearchParams, type ReportChoices } from '@/lib/report-periods'
+import { roundingNote } from '@/lib/report-notes'
+import { buildExportHref, buildPrintHref, buildReportsHref, choicesToQuery, type RawSearchParams, type ReportChoices } from '@/lib/report-periods'
 import { runReport } from '@/lib/report-run'
+import { loadReportSettings } from '@/lib/report-settings-data'
 import { directionOf, nextSort } from '@/lib/report-sort'
 import { canMove, isChanged, openAddress, viewNameOf } from '@/lib/saved-reports'
 import { loadSavedReports } from '@/lib/saved-reports-data'
@@ -37,12 +40,13 @@ export const metadata = {
 }
 
 // The table of the chosen view
-function ReportTable({ report, links, choices, savedId, runAt }: {
+function ReportTable({ report, links, choices, savedId, runAt, decimals }: {
   report: FinishedReport
   links: ReportLinks
   choices: ReportChoices
   savedId: string | null // the saved report that is open
   runAt: string
+  decimals: DollarDecimals // of dollar amounts
 }) {
   const layout = layoutOf(report.kind, report.layout, report.ranges.length)
   // A click on a heading keeps every choice in the address except the sorting
@@ -53,13 +57,14 @@ function ReportTable({ report, links, choices, savedId, runAt }: {
       direction: directionOf(choices.sort, key, period),
     }
   }
-  const shared = { layout, links, sortLink, runAt }
+  const formatAmount: FormatAmount = (amount, showSign) => formatDollars(amount, showSign, decimals)
+  const shared = { layout, links, sortLink, runAt, formatAmount }
 
   switch (report.kind) {
     case 'value': return (
-      <InventoryValueTable columns={report.columns} view={report.view} grouped={report.grouped} {...shared} />
+      <InventoryValueTable columns={report.columns} view={report.view} grouped={report.grouped} decimals={decimals} {...shared} />
     )
-    case 'movement': return <MovementTable view={report.view} grouped={report.grouped} {...shared} />
+    case 'movement': return <MovementTable view={report.view} grouped={report.grouped} decimals={decimals} {...shared} />
     // The key closes every line when the address changes, but not for sorting
     case 'cogs': return <CogsTable key={buildReportsHref({ ...choices, sort: null })} view={report.view} {...shared} />
   }
@@ -71,15 +76,18 @@ export default async function ReportsPage({ searchParams }: { searchParams: RawS
   const today = todayInEastern()
 
   // Does the address open a saved report?
-  const { list, error: listError } = await loadSavedReports(profile.id)
+  const [{ list, error: listError }, { settings, error: settingsError }] = await Promise.all([
+    loadSavedReports(profile.id), loadReportSettings(),
+  ])
   const opening = openAddress(searchParams, list, today)
   if (opening.type === 'redirect') redirect(opening.href)
   const { saved, problems, note } = opening
   const savedId = saved?.id ?? null
 
   // Read the choices from the page address, and run the report
-  const run = await runReport(searchParams, today, problems)
+  const run = await runReport(searchParams, today, settings, problems)
   const { choices, options } = run
+  const rounded = run.report && roundingNote(run.report, settings.decimals)
 
   return (
     <div className="space-y-6">
@@ -102,7 +110,11 @@ export default async function ReportsPage({ searchParams }: { searchParams: RawS
         <p role="status" className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">{note}</p>
       )}
 
-      <PeriodPicker choices={choices} savedId={savedId} today={today} options={options} />
+      {settingsError !== null && (
+        <p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">{settingsError}</p>
+      )}
+
+      <PeriodPicker choices={choices} savedId={savedId} today={today} start={settings.start} options={options} />
 
       {/* Problems, such as an invalid date or a failed request */}
       {run.problem && (
@@ -125,6 +137,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: RawS
           />
           <ExportLinks
             xlsxHref={buildExportHref(choices, 'xlsx', savedId)} csvHref={buildExportHref(choices, 'csv', savedId)}
+            printHref={buildPrintHref(choices, savedId)}
           />
           {/* Which items the filters chose, so nobody takes these totals for everything */}
           {run.report.notice !== undefined && (
@@ -132,7 +145,17 @@ export default async function ReportsPage({ searchParams }: { searchParams: RawS
               {run.report.notice}
             </p>
           )}
-          <ReportTable report={run.report} links={run.links} choices={choices} savedId={savedId} runAt={run.runAt} />
+          {/* Some periods are from before the reporting start date */}
+          {run.report.startNote !== undefined && (
+            <p className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+              {run.report.startNote}
+            </p>
+          )}
+          <ReportTable
+            report={run.report} links={run.links} choices={choices} savedId={savedId} runAt={run.runAt}
+            decimals={settings.decimals}
+          />
+          {rounded !== null && <p className="text-sm text-slate-600">{rounded}</p>}
           {run.report.kind !== 'cogs' && run.report.hiddenNote !== undefined && (
             <p className="text-sm text-slate-600">{run.report.hiddenNote}</p>
           )}

@@ -137,12 +137,12 @@ function buildForItems({ data, options, choices, periods, dates, today }: Input,
       return {
         report: {
           kind: 'cogs', ranges, layout,
-          view: sortCogsView(buildCogsView(items, reports, choices.type), sort, periodIds),
+          view: sortCogsView(buildCogsView(items, reports, choices.type, choices.fiscal), sort, periodIds),
         },
         error: null,
       }
     case 'movement': {
-      const shown = hide(buildMovementView(items, reports, choices.type), emptyInPeriods(reports), nothing)
+      const shown = hide(buildMovementView(items, reports, choices.type, choices.fiscal), emptyInPeriods(reports), nothing)
       const view = { ...shown.view, rows: sortMovementRows(shown.view.rows, sort, periodIds, show) }
       return {
         report: {
@@ -153,7 +153,7 @@ function buildForItems({ data, options, choices, periods, dates, today }: Input,
       }
     }
     case 'value': {
-      const columns = columnsFromPeriods(reports, choices.type)
+      const columns = columnsFromPeriods(reports, choices.type, choices.fiscal)
       const shown = hide(buildValueView(items, columns), emptyInPeriods(reports), nothing)
       const view = sortValue(shown.view)
       return {

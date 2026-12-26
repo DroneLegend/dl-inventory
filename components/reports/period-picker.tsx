@@ -21,14 +21,20 @@ import { NO_FILTERS, type FilterOptions } from '@/lib/report-filters'
 import { GROUPING_LABELS } from '@/lib/report-groups'
 import {
   buildReportsHref,
+  changeFiscal,
   defaultChoices,
   defaultPeriods,
+  periodHeading,
+  readPeriod,
+  usesFiscal,
   VIEW_NAMES,
   type Comparison,
   type PeriodType,
   type ReportChoices,
   type ReportMode,
+  type StartChoices,
 } from '@/lib/report-periods'
+import { MONTH_NAMES } from '@/lib/report-settings'
 import { MAX_PERIODS } from '@/lib/reports'
 import { cn } from '@/lib/utils'
 
@@ -50,16 +56,14 @@ const COMPARE_LABELS: Record<Comparison, string> = {
   choose: 'Periods I choose',
 }
 
-const MONTHS = [
-  'January', 'February', 'March', 'April', 'May', 'June', 'July',
-  'August', 'September', 'October', 'November', 'December',
-].map((label, i) => ({ value: String(i + 1).padStart(2, '0'), label }))
+const MONTHS = MONTH_NAMES.map((label, i) => ({ value: String(i + 1).padStart(2, '0'), label }))
 const QUARTERS = ['Q1', 'Q2', 'Q3', 'Q4'].map((value) => ({ value, label: value }))
 
 type Props = {
   choices: ReportChoices // what the address says now
   savedId: string | null // the saved report that is open. It stays in the address after Run.
   today: string // 'YYYY-MM-DD' in Eastern time, from the server
+  start: StartChoices // from the report settings, for Reset and for new quarters and years
   options: FilterOptions | null // what the filters offer; null if it could not be loaded
 }
 
@@ -80,7 +84,7 @@ export default function PeriodPicker(props: Props) {
 
 type OpenSections = { filters: boolean; columns: boolean }
 
-function PickerForm({ choices, savedId, today, options, open, onOpen }: Props & {
+function PickerForm({ choices, savedId, today, start, options, open, onOpen }: Props & {
   open: OpenSections
   onOpen: (sections: Partial<OpenSections>) => void
 }) {
@@ -95,6 +99,16 @@ function PickerForm({ choices, savedId, today, options, open, onOpen }: Props & 
   // Update some choices and keep the others
   function change(fields: Partial<ReportChoices>) {
     setDraft((current) => ({ ...current, ...fields }))
+  }
+
+  // The periods themselves were changed. From then on, the form uses the first
+  // month of the fiscal year from the settings. `edited` is the position of the
+  // period that was typed; the others stay the same period under a new name.
+  function changePeriods(periods: string[], edited: number | null) {
+    const { type, fiscal } = draft
+    if (!usesFiscal(type) || fiscal === start.fiscal) { change({ periods }); return }
+    const renamed = changeFiscal(type, periods, fiscal, start.fiscal)
+    change({ fiscal: start.fiscal, periods: renamed.map((text, i) => (i === edited ? periods[i] : text)) })
   }
 
   function goTo(href: string) {
@@ -143,7 +157,10 @@ function PickerForm({ choices, savedId, today, options, open, onOpen }: Props & 
               id="report-type" label="Period type" value={draft.type} labels={TYPE_LABELS}
               // A month cannot be read as a quarter, so start again from the
               // current period of the new type
-              onChange={(type) => change({ type, periods: defaultPeriods(type, draft.compare, today) })}
+              onChange={(type) => {
+                const fiscal = usesFiscal(type) ? start.fiscal : 1
+                change({ type, fiscal, periods: defaultPeriods(type, draft.compare, today, fiscal) })
+              }}
             />
             <SelectField
               id="report-compare" label="Compare with" value={draft.compare} labels={COMPARE_LABELS}
@@ -179,19 +196,29 @@ function PickerForm({ choices, savedId, today, options, open, onOpen }: Props & 
       ) : isChoosing ? (
         <ValueList
           title="Periods" noun="period" values={draft.periods}
-          onChange={(periods) => change({ periods })}
+          onChange={changePeriods}
           renderInput={(value, onChange, label) => (
-            <PeriodInput type={draft.type} value={value} onChange={onChange} label={label} />
+            <PeriodInput type={draft.type} fiscal={draft.fiscal} value={value} onChange={onChange} label={label} />
           )}
         />
       ) : (
         <fieldset className="space-y-1.5">
           <legend className="text-sm font-medium">Period</legend>
           <PeriodInput
-            type={draft.type} value={draft.periods[0] ?? ''} label="Period"
-            onChange={(value) => change({ periods: [value] })}
+            type={draft.type} fiscal={draft.fiscal} value={draft.periods[0] ?? ''} label="Period"
+            onChange={(value) => changePeriods([value], 0)}
           />
         </fieldset>
+      )}
+
+      {/* Which months a quarter or year has, if it is not the calendar year */}
+      {draft.mode === 'periods' && usesFiscal(draft.type) && (draft.fiscal !== 1 || start.fiscal !== 1) && (
+        <p className="text-xs text-slate-500">
+          {`Years start in ${MONTH_NAMES[draft.fiscal - 1]}.`}
+          {draft.fiscal !== 1 && ' A fiscal year has the number of the year in which it ends.'}
+          {draft.fiscal !== start.fiscal &&
+            ` The report settings say ${MONTH_NAMES[start.fiscal - 1]}. The form uses that when you change the periods.`}
+        </p>
       )}
 
       <div className="grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -243,7 +270,7 @@ function PickerForm({ choices, savedId, today, options, open, onOpen }: Props & 
           type="button" variant="outline" disabled={isPending}
           onClick={() => {
             // Reset the form as well, in case something was changed but not run
-            setDraft(defaultChoices(today))
+            setDraft(defaultChoices(today, start))
             setColumnOrder(defaultColumns('value'))
             // Not plain /reports, because that opens the default saved report
             goTo('/reports?view=value')
@@ -284,7 +311,9 @@ function ValueList({ title, noun, values, onChange, renderInput }: {
   title: string
   noun: string
   values: string[]
-  onChange: (values: string[]) => void
+  // `edited` is the position of a value that was typed, or null if one was added
+  // or removed
+  onChange: (values: string[], edited: number | null) => void
   renderInput: (value: string, onChange: (value: string) => void, label: string) => React.ReactNode
 }) {
   return (
@@ -296,13 +325,13 @@ function ValueList({ title, noun, values, onChange, renderInput }: {
           <span className="w-5 text-right text-xs text-slate-400">{i + 1}</span>
           {renderInput(
             value,
-            (newValue) => onChange(values.map((old, j) => (j === i ? newValue : old))),
+            (newValue) => onChange(values.map((old, j) => (j === i ? newValue : old)), i),
             `${title.slice(0, -1)} ${i + 1}`
           )}
           <Button
             type="button" variant="ghost" size="sm" disabled={values.length === 1}
             aria-label={`Remove ${noun} ${i + 1}`}
-            onClick={() => onChange(values.filter((_, j) => j !== i))}
+            onClick={() => onChange(values.filter((_, j) => j !== i), null)}
           >
             Remove
           </Button>
@@ -310,7 +339,7 @@ function ValueList({ title, noun, values, onChange, renderInput }: {
       ))}
       <Button
         type="button" variant="outline" size="sm" disabled={values.length >= MAX_PERIODS}
-        onClick={() => onChange([...values, ''])}
+        onClick={() => onChange([...values, ''], null)}
       >
         {`Add ${noun}`}
       </Button>
@@ -321,12 +350,18 @@ function ValueList({ title, noun, values, onChange, renderInput }: {
 // Picks one period. The value is written the way the page address holds it.
 // Month and quarter use a list and a year, because not every browser has a
 // month picker.
-function PeriodInput({ type, value, onChange, label }: {
+function PeriodInput({ type, fiscal, value, onChange, label }: {
   type: PeriodType
+  fiscal: number // the first month of the fiscal year
   value: string
   onChange: (value: string) => void
   label: string
 }) {
+  // With a fiscal year, the number alone does not say which months it has
+  const { period } = usesFiscal(type) && fiscal !== 1 ? readPeriod(type, value, fiscal) : { period: null }
+  const dates = period && (
+    <span className="text-xs text-slate-500">{periodHeading(type, period, fiscal).dates}</span>
+  )
   switch (type) {
     case 'day':
     case 'week':
@@ -340,7 +375,12 @@ function PeriodInput({ type, value, onChange, label }: {
         </span>
       )
     case 'year':
-      return <YearInput label={`${label}, year`} value={value} onChange={onChange} />
+      return (
+        <span className="flex items-center gap-2">
+          <YearInput label={`${label}, year`} value={value} onChange={onChange} />
+          {dates}
+        </span>
+      )
     case 'month':
     case 'quarter': {
       const options = type === 'month' ? MONTHS : QUARTERS
@@ -359,6 +399,7 @@ function PeriodInput({ type, value, onChange, label }: {
           </select>
           <YearInput label={`${label}, year`} value={year}
                      onChange={(newYear) => onChange(`${newYear}-${part}`)} />
+          {dates}
         </span>
       )
     }
