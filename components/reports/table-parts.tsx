@@ -181,6 +181,26 @@ export function NoItemsRow({ span }: { span: number }) {
   )
 }
 
+// The heading above the rows of a group. `span` is the number of number columns.
+export function GroupHeadingRow({ name, span }: { name: string; span: number }) {
+  return (
+    <tr className="bg-slate-200">
+      <WideCell scope="rowgroup" className="bg-slate-200 font-semibold text-slate-800">{name}</WideCell>
+      <td colSpan={span} />
+    </tr>
+  )
+}
+
+// The subtotal below the rows of a group
+export function SubtotalRow({ name, children }: { name: string; children: React.ReactNode }) {
+  return (
+    <tr className="bg-slate-50 font-semibold text-slate-800 [&>*]:border-t [&>*]:border-t-slate-300">
+      <WideCell scope="row" className="bg-slate-50">{`Subtotal: ${name}`}</WideCell>
+      {children}
+    </tr>
+  )
+}
+
 // ---- Numbers -----------------------------------------------------------------
 
 // A number of units in stock. Stock below zero is red and says so in words.
@@ -203,4 +223,15 @@ export function Amount({ amount, isExcluded, format }: {
   if (isExcluded) return <span className="italic text-slate-400">Excluded</span>
   if (amount === null) return <span className="font-medium text-amber-700">No cost</span>
   return <>{format(amount)}</>
+}
+
+// Below the dollars of several items: they are not everything, so say what is
+// missing. Without known dollars, "No cost" above it already says so.
+export function NoCostNote({ dollars, noCostItems }: { dollars: number | null; noCostItems: number }) {
+  if (dollars === null || noCostItems === 0) return null
+  return (
+    <div className="text-xs font-normal text-amber-700">
+      {noCostItems === 1 ? '1 item has no cost' : `${noCostItems} items have no cost`}
+    </div>
+  )
 }

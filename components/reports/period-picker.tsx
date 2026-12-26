@@ -3,16 +3,20 @@
 // -----------------------------------------------------------------------------
 // Period Picker
 // -----------------------------------------------------------------------------
-// The form that chooses the periods or dates of a report. Nothing is calculated
+// The form that chooses the periods or dates of a report, its filters and its
+// groups. Nothing is calculated
 // or checked here. Run changes the page address, and the server then reads the
 // address, checks it and builds the report.
 // -----------------------------------------------------------------------------
 
 import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
+import FilterPicker from '@/components/reports/filter-picker'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { NO_FILTERS, type FilterOptions } from '@/lib/report-filters'
+import { GROUPING_LABELS } from '@/lib/report-groups'
 import {
   buildReportsHref,
   defaultChoices,
@@ -53,15 +57,21 @@ const QUARTERS = ['Q1', 'Q2', 'Q3', 'Q4'].map((value) => ({ value, label: value 
 type Props = {
   choices: ReportChoices // what the address says now
   today: string // 'YYYY-MM-DD' in Eastern time, from the server
+  options: FilterOptions | null // what the filters offer; null if it could not be loaded
 }
 
 // The key rebuilds the form when the address changes, so after the Back button
 // it always matches the report below it
 export default function PeriodPicker(props: Props) {
-  return <PickerForm key={buildReportsHref(props.choices)} {...props} />
+  // Kept here, so the filters stay open after Run
+  const [isOpen, setIsOpen] = useState(false)
+  return <PickerForm key={buildReportsHref(props.choices)} {...props} filtersOpen={isOpen} onFiltersOpen={setIsOpen} />
 }
 
-function PickerForm({ choices, today }: Props) {
+function PickerForm({ choices, today, options, filtersOpen, onFiltersOpen }: Props & {
+  filtersOpen: boolean
+  onFiltersOpen: (isOpen: boolean) => void
+}) {
   const router = useRouter()
   // True while the server is building the report
   const [isPending, startTransition] = useTransition()
@@ -158,6 +168,33 @@ function PickerForm({ choices, today }: Props) {
           />
         </fieldset>
       )}
+
+      {/* The COGS view has its own lines, so it has no groups and nothing to hide */}
+      {draft.view !== 'cogs' && (
+        <div className="grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <SelectField
+            id="report-group" label="Group by" value={draft.group} labels={GROUPING_LABELS}
+            onChange={(group) => change({ group })}
+          />
+          <label className="flex min-h-8 items-center gap-2 text-sm sm:col-span-1 lg:col-span-3">
+            <input type="checkbox" checked={draft.hideEmpty}
+                   onChange={(e) => change({ hideEmpty: e.target.checked })} />
+            Hide items with zero stock and no activity
+          </label>
+        </div>
+      )}
+
+      <FilterPicker
+        filters={draft.filters} options={options} isPending={isPending}
+        isOpen={filtersOpen} onOpenChange={onFiltersOpen}
+        onChange={(filters) => change({ filters })}
+        // Keeps everything else, and shows the report without filters right away
+        onClear={() => {
+          const cleared = { ...draft, filters: NO_FILTERS }
+          setDraft(cleared)
+          goTo(buildReportsHref(cleared))
+        }}
+      />
 
       <div className="flex gap-2">
         <Button type="submit" disabled={isPending}>{isPending ? 'Running…' : 'Run'}</Button>

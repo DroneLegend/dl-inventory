@@ -11,12 +11,13 @@
 // -----------------------------------------------------------------------------
 
 import type { CogsView, ItemCell, LineCell } from './cogs-view'
-import type { Change, ColumnHeading, ValueColumn, ValueView } from './inventory-value'
-import { MOVEMENT_COLUMNS, type MovementView } from './movement-view'
+import type { Change, ColumnHeading, ValueColumn, ValueRow, ValueView } from './inventory-value'
+import { MOVEMENT_COLUMNS, type MovementView, type MovementViewRow } from './movement-view'
 import {
   cogsFailures,
   cogsLeftOutNotes,
   describeLeftOut,
+  groupFailures,
   movementFailures,
   movementNotes,
   partlyKnownNote,
@@ -24,6 +25,7 @@ import {
   unclassifiedNote,
   valueFailures,
 } from './report-notes'
+import type { Grouped, MovementGroup, Subtotal, ValueGroup } from './report-groups'
 import { VIEW_NAMES } from './report-periods'
 import type { MovementRow, Period } from './reports'
 
@@ -31,9 +33,12 @@ import type { MovementRow, Period } from './reports'
 
 // A report that is ready to be shown or exported. `ranges` holds the first and
 // last date of each period, in the same order. For a date they are the same.
-export type FinishedReport = { ranges: Period[] } & (
-  | { kind: 'value'; columns: ValueColumn[]; view: ValueView }
-  | { kind: 'movement'; view: MovementView }
+//   notice       which items the filters chose. Only with filters.
+//   grouped      the same rows in groups. Only with grouping.
+//   hiddenNote   how many empty items are hidden. Only when hiding them.
+export type FinishedReport = { ranges: Period[]; notice?: string } & (
+  | { kind: 'value'; columns: ValueColumn[]; view: ValueView; grouped?: Grouped<ValueGroup>; hiddenNote?: string }
+  | { kind: 'movement'; view: MovementView; grouped?: Grouped<MovementGroup>; hiddenNote?: string }
   | { kind: 'cogs'; view: CogsView }
 )
 
@@ -49,7 +54,7 @@ export type ExportRow = {
   // period   the name and dates of one period
   // header   the column names of the table
   // item     a row of the table
-  // total    a total row of the table
+  // total    a total or subtotal row of the table
   // empty    nothing
   type: 'text' | 'period' | 'header' | 'item' | 'total' | 'empty'
   cells: ExportCell[]
@@ -110,6 +115,7 @@ export function buildReportExport(report: FinishedReport, runAt: string): Report
           ...(period.isToDate ? [text('to date')] : []),
         ],
       })),
+      ...(report.notice !== undefined ? [textRow(report.notice)] : []),
       ...table.failures.map((failure) => textRow(`ERROR: ${failure}`)),
       EMPTY_ROW,
       { type: 'header', cells: table.header.map(text) },
@@ -122,9 +128,46 @@ export function buildReportExport(report: FinishedReport, runAt: string): Report
 
 function buildTable(report: FinishedReport): Table {
   switch (report.kind) {
-    case 'value': return valueTable(report.columns, report.view)
-    case 'movement': return movementTable(report.view)
+    case 'value': return finishItemTable(valueTable(report.columns, report.view, report.grouped), report)
+    case 'movement': return finishItemTable(movementTable(report.view, report.grouped), report)
     case 'cogs': return cogsTable(report.view)
+  }
+}
+
+// ---- Rows of items, with or without groups -----------------------------------
+
+type ItemTable = Omit<Table, 'rows' | 'nameColumns'> & {
+  items: ExportRow[]
+  total: ExportRow
+  // The groups, if there are any. The rows start with SKU and Name, like `items`.
+  groups?: { name: string; items: ExportRow[]; subtotal: ExportCell[] }[]
+}
+
+// Put the rows in order. With groups, two columns come first: "Group" and "Row
+// type", which lets a reader keep one kind of row, so nothing is added twice.
+function finishItemTable(
+  { items, total, groups, ...table }: ItemTable,
+  { grouped, hiddenNote }: { grouped?: Grouped<unknown>; hiddenNote?: string }
+): Table {
+  const notes = [...table.notes, ...(hiddenNote !== undefined ? [hiddenNote] : [])]
+  if (!groups || !grouped) return { ...table, notes, rows: [...items, total], nameColumns: 2 }
+
+  return {
+    ...table,
+    notes,
+    failures: [...table.failures, ...groupFailures(grouped.problems)],
+    header: ['Group', 'Row type', ...table.header],
+    rows: [
+      ...groups.flatMap((group): ExportRow[] => [
+        ...group.items.map(({ type, cells }): ExportRow => ({
+          type, cells: [text(group.name), text('Item'), ...cells],
+        })),
+        { type: 'total', cells: [text(group.name), text('Subtotal'), null, null, ...group.subtotal] },
+      ]),
+      // "Row type" already says that this is the total
+      { type: 'total', cells: [null, text('Total'), null, ...total.cells.slice(1)] },
+    ],
+    nameColumns: 4,
   }
 }
 
@@ -134,7 +177,7 @@ const periodHeaders = (periods: ColumnHeading[], names: string[]) =>
 
 // ---- Inventory value ---------------------------------------------------------
 
-function valueTable(columns: ValueColumn[], view: ValueView): Table {
+function valueTable(columns: ValueColumn[], view: ValueView, grouped?: Grouped<ValueGroup>): ItemTable {
   const { rows, totalChange, notes } = view
 
   // The three cells at the end of a row. There are none with only one period.
@@ -147,6 +190,22 @@ function valueTable(columns: ValueColumn[], view: ValueView): Table {
     ]
   }
 
+  const itemRow = (row: ValueRow): ExportRow => ({
+    type: 'item',
+    cells: [
+      text(row.sku), text(row.name),
+      ...row.cells.flatMap((cell) => [
+        number('units', cell.units),
+        amount('unitCost', cell.unitCost, cell.isExcluded),
+        amount('dollars', cell.value, cell.isExcluded),
+      ]),
+      ...changeCells(row.change, row.isExcluded),
+    ],
+  })
+  // A total has no unit cost, because it mixes different items
+  const totalCells = ({ units, dollars }: Pick<Subtotal, 'units' | 'dollars'>, isExcluded: boolean) =>
+    [number('units', units), null, amount('dollars', dollars, isExcluded)]
+
   const partlyKnown = partlyKnownNote(columns, view)
   return {
     periods: columns,
@@ -156,42 +215,35 @@ function valueTable(columns: ValueColumn[], view: ValueView): Table {
       ...periodHeaders(columns, ['Units', 'Unit cost', 'Value']),
       ...(totalChange ? ['Change Units', 'Change Value', 'Change %'] : []),
     ],
-    rows: [
-      ...rows.map((row): ExportRow => ({
-        type: 'item',
-        cells: [
-          text(row.sku), text(row.name),
-          ...row.cells.flatMap((cell) => [
-            number('units', cell.units),
-            amount('unitCost', cell.unitCost, cell.isExcluded),
-            amount('dollars', cell.value, cell.isExcluded),
-          ]),
-          ...changeCells(row.change, row.isExcluded),
-        ],
-      })),
-      {
-        type: 'total',
-        cells: [
-          text('Total'), null,
-          // A total has no unit cost, because it mixes different items
-          ...columns.flatMap(({ totals }) => [
-            number('units', totals.units), null, number('dollars', totals.value),
-          ]),
-          ...changeCells(totalChange, false),
-        ],
-      },
-    ],
+    items: rows.map(itemRow),
+    total: {
+      type: 'total',
+      cells: [
+        text('Total'), null,
+        ...columns.flatMap(({ totals }) => totalCells({ units: totals.units, dollars: totals.value }, false)),
+        ...changeCells(totalChange, false),
+      ],
+    },
+    groups: grouped?.groups.map((group) => ({
+      name: group.name,
+      items: group.rows.map(itemRow),
+      subtotal: [
+        ...group.cells.flatMap((cell) => totalCells(cell, group.isExcluded)),
+        ...changeCells(group.change && group.change.change, group.isExcluded),
+      ],
+    })),
     notes: [
       ...columns.map((column, i) => `${column.name}: ${describeLeftOut(notes[i])}`),
       ...(partlyKnown !== null ? [partlyKnown] : []),
     ],
-    nameColumns: 2,
   }
 }
 
 // ---- Movement ----------------------------------------------------------------
 
-function movementTable(view: MovementView): Table {
+type MovementColumn = (typeof MOVEMENT_COLUMNS)[number]['key']
+
+function movementTable(view: MovementView, grouped?: Grouped<MovementGroup>): ItemTable {
   const { periods, rows } = view
 
   // Units and value of each column. A cost change moves no units, so it has
@@ -199,34 +251,41 @@ function movementTable(view: MovementView): Table {
   const columnNames = MOVEMENT_COLUMNS.flatMap(({ key, label }) =>
     key === 'costChange' ? [`${label} value`] : [`${label} units`, `${label} value`]
   )
-  const periodCells = ({ units, dollars }: Pick<MovementRow, 'units' | 'dollars'>, isExcluded: boolean) =>
+  const periodCells = (subtotalOf: (key: MovementColumn) => Pick<Subtotal, 'units' | 'dollars'>, isExcluded: boolean) =>
     MOVEMENT_COLUMNS.flatMap(({ key }) => {
-      const value = amount('dollars', dollars[key], isExcluded)
-      return key === 'costChange' ? [value] : [number('units', units[key]), value]
+      const { units, dollars } = subtotalOf(key)
+      const value = amount('dollars', dollars, isExcluded)
+      return key === 'costChange' ? [value] : [number('units', units), value]
     })
+  // One column of an item or of the totals row
+  const columnOf = ({ units, dollars }: Pick<MovementRow, 'units' | 'dollars'>) =>
+    (key: MovementColumn) => ({ units: units[key], dollars: dollars[key] })
+  const itemRow = (row: MovementViewRow): ExportRow => ({
+    type: 'item',
+    cells: [
+      text(row.sku), text(row.name),
+      ...row.cells.flatMap((cell) => periodCells(columnOf(cell), cell.isExcluded)),
+    ],
+  })
 
   return {
     periods,
     failures: movementFailures(view),
     header: ['SKU', 'Name', ...periodHeaders(periods, columnNames)],
-    rows: [
-      ...rows.map((row): ExportRow => ({
-        type: 'item',
-        cells: [
-          text(row.sku), text(row.name),
-          ...row.cells.flatMap((cell) => periodCells(cell, cell.isExcluded)),
-        ],
-      })),
-      {
-        type: 'total',
-        cells: [text('Total'), null, ...periods.flatMap(({ totals }) => periodCells(totals, false))],
-      },
-    ],
+    items: rows.map(itemRow),
+    total: {
+      type: 'total',
+      cells: [text('Total'), null, ...periods.flatMap(({ totals }) => periodCells(columnOf(totals), false))],
+    },
+    groups: grouped?.groups.map((group) => ({
+      name: group.name,
+      items: group.rows.map(itemRow),
+      subtotal: group.cells.flatMap((cells) => periodCells((key) => cells[key], group.isExcluded)),
+    })),
     notes: periods.flatMap((period) => {
       const { lines, warning } = movementNotes(period)
       return [period.name, ...lines, ...(warning !== null ? [warning] : [])]
     }),
-    nameColumns: 2,
   }
 }
 

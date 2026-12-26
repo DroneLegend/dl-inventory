@@ -9,10 +9,17 @@
 import { requireActiveAdmin } from '@/lib/auth'
 import type { CostChange, ReceiptCost } from '@/lib/costs'
 import { fetchAllRows, PAGE_SIZE } from '@/lib/fetch-all'
+import { parseDescription } from '@/lib/item-description'
+import type { FilterItem } from '@/lib/report-filters'
 import type { ReportItem, ReportLineSource, ReportTransaction } from '@/lib/reports'
 import { createClient } from '@/lib/supabase/server'
 
-export type ReportItemInfo = ReportItem & { sku: string; name: string; is_active: boolean }
+// `source` comes from the description. The rest of the description, such as notes,
+// is dropped here, so it can never reach the browser.
+export type ReportItemInfo = ReportItem & FilterItem
+type ItemRow = Omit<ReportItemInfo, 'source'> & { description: string | null }
+
+type Named = { id: string; name: string; is_active: boolean; sort_order: number }
 
 export type ReportData = {
   items: ReportItemInfo[]
@@ -20,11 +27,20 @@ export type ReportData = {
   costChanges: CostChange[]
   receiptCosts: ReceiptCost[]
   reasons: ReportLineSource[]
-  kitTypes: ReportLineSource[]
+  // Both in the order of their own pages
+  kitTypes: (ReportLineSource & Named)[]
+  productLines: Named[]
+  // Which items are in the parts list of which kit type
+  bomItems: { id: string; item_id: string; kit_type_id: string }[]
 }
 
-// Load every item, transaction, cost, reason and kit type, including inactive
-// and retired ones, because old movements may still use them.
+// By position, then by name
+const inOrder = <T extends Named>(rows: T[]) =>
+  rows.sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name))
+
+// Load every item, transaction, cost, reason, kit type, parts list and product
+// line, including inactive and retired ones, because old movements and items may
+// still use them.
 // Returns null if anything fails. Numbers built from part of the data would look
 // right and be wrong, so the page must then show no numbers at all.
 export async function loadReportData(): Promise<ReportData | null> {
@@ -42,8 +58,8 @@ export async function loadReportData(): Promise<ReportData | null> {
   }
 
   try {
-    const [items, transactions, costChanges, receiptCosts, reasons, kitTypes] = await Promise.all([
-      loadTable<ReportItemInfo>('items', 'id, sku, name, is_active, exclude_from_value'),
+    const [items, transactions, costChanges, receiptCosts, reasons, kitTypes, productLines, bomItems] = await Promise.all([
+      loadTable<ItemRow>('items', 'id, sku, name, is_active, exclude_from_value, product_line_id, description'),
       loadTable<ReportTransaction>(
         'inventory_transactions',
         'id, item_id, quantity, transaction_date, created_at, transaction_type, kit_type_id, reason_id'
@@ -60,9 +76,17 @@ export async function loadReportData(): Promise<ReportData | null> {
         return query
       }, (row) => row.transaction_id),
       loadTable<ReportLineSource>('transaction_reasons', 'id, report_line'),
-      loadTable<ReportLineSource>('kit_types', 'id, report_line'),
+      loadTable<ReportData['kitTypes'][number]>('kit_types', 'id, report_line, name, is_active, sort_order'),
+      loadTable<Named>('product_lines', 'id, name, is_active, sort_order'),
+      loadTable<ReportData['bomItems'][number]>('bom_items', 'id, item_id, kit_type_id'),
     ])
-    return { items, transactions, costChanges, receiptCosts, reasons, kitTypes }
+    return {
+      items: items.map(({ description, ...item }) => ({ ...item, source: parseDescription(description).source })),
+      transactions, costChanges, receiptCosts, reasons,
+      kitTypes: inOrder(kitTypes),
+      productLines: inOrder(productLines),
+      bomItems,
+    }
   } catch (error) {
     console.error('Reports: could not load the data', error)
     return null

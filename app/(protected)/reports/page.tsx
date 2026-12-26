@@ -29,8 +29,10 @@ function ReportTable({ report, choices, runAt }: {
   runAt: string
 }) {
   switch (report.kind) {
-    case 'value': return <InventoryValueTable columns={report.columns} view={report.view} runAt={runAt} />
-    case 'movement': return <MovementTable view={report.view} runAt={runAt} />
+    case 'value': return (
+      <InventoryValueTable columns={report.columns} view={report.view} grouped={report.grouped} runAt={runAt} />
+    )
+    case 'movement': return <MovementTable view={report.view} grouped={report.grouped} runAt={runAt} />
     // The key closes every line when the address changes
     case 'cogs': return <CogsTable key={buildReportsHref(choices)} view={report.view} runAt={runAt} />
   }
@@ -42,7 +44,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: RawS
 
   // Read the choices from the page address, and run the report
   const run = await runReport(searchParams)
-  const { choices, today } = run
+  const { choices, today, options } = run
 
   return (
     <div className="space-y-6">
@@ -53,7 +55,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: RawS
         <p className="text-slate-500 mt-1">Compare inventory between periods or dates.</p>
       </div>
 
-      <PeriodPicker choices={choices} today={today} />
+      <PeriodPicker choices={choices} today={today} options={options} />
 
       {/* Problems, such as an invalid date or a failed request */}
       {run.problem && (
@@ -67,7 +69,16 @@ export default async function ReportsPage({ searchParams }: { searchParams: RawS
       {run.report && (
         <>
           <ExportLinks xlsxHref={buildExportHref(choices, 'xlsx')} csvHref={buildExportHref(choices, 'csv')} />
+          {/* Which items the filters chose, so nobody takes these totals for everything */}
+          {run.report.notice !== undefined && (
+            <p className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 break-words">
+              {run.report.notice}
+            </p>
+          )}
           <ReportTable report={run.report} choices={choices} runAt={run.runAt} />
+          {run.report.kind !== 'cogs' && run.report.hiddenNote !== undefined && (
+            <p className="text-sm text-slate-600">{run.report.hiddenNote}</p>
+          )}
         </>
       )}
 

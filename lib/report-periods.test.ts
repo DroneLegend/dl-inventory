@@ -1,6 +1,7 @@
 // Tests for reading the report address and building periods. Run with: npm test
 
 import { describe, expect, it } from 'vitest'
+import { NO_FILTERS } from './report-filters'
 import {
   buildExportHref,
   buildPeriods,
@@ -369,5 +370,66 @@ it('names periods', () => {
   })
   expect(periodHeading('custom', { start: '2026-12-01', end: '2026-12-24' })).toEqual({
     name: 'Dec 1, 2026 to Dec 24, 2026', dates: null,
+  })
+})
+
+describe('filters, groups and hiding in the address', () => {
+  it('works as before without them', () => {
+    const { choices, errors } = parse({ view: 'value', mode: 'periods', type: 'month', compare: 'previous', count: '2', period: '2026-05' })
+    expect(errors).toEqual([])
+    expect(choices).toMatchObject({ filters: NO_FILTERS, group: 'item', hideEmpty: false })
+    expect(buildReportsHref(choices)).toBe('/reports?view=value&mode=periods&type=month&compare=previous&count=2&period=2026-05')
+  })
+
+  it('writes and reads every value', () => {
+    const choices = {
+      ...defaultChoices(TODAY),
+      filters: { line: ['l1', 'none'], kit: ['k1'], source: ['A & B', ''], item: ['i1', 'i2'], status: 'inactive' as const },
+      group: 'source' as const,
+      hideEmpty: true,
+    }
+    for (const mode of ['periods', 'dates'] as const) {
+      const href = buildReportsHref({ ...choices, mode })
+      const search = new URLSearchParams(href.split('?')[1])
+      const params = Object.fromEntries(Array.from(search.keys()).map((key) => [key, search.getAll(key)]))
+      const result = parse(params)
+      expect(result.errors).toEqual([])
+      expect(result.choices).toMatchObject({ mode, filters: choices.filters, group: 'source', hideEmpty: true })
+      expect(buildExportHref({ ...choices, mode }, 'csv')).toContain('source=A+%26+B&source=&item=i1')
+    }
+  })
+
+  it('keeps the filters in the COGS view, and leaves out groups and hiding', () => {
+    const href = buildReportsHref({
+      ...defaultChoices(TODAY), view: 'cogs', group: 'line', hideEmpty: true, filters: { ...NO_FILTERS, line: ['l1'] },
+    })
+    expect(href).toContain('line=l1')
+    expect(href).not.toMatch(/group|hide/)
+    expectRefused({ view: 'cogs', group: 'line' }, 'The page address has a grouping, which these choices do not use.')
+    expectRefused({ view: 'cogs', hide: 'yes' }, 'The page address has a setting to hide empty items, which these choices do not use.')
+  })
+
+  it('asks for a choice when nothing is selected, and keeps the periods', () => {
+    const href = buildReportsHref({ ...defaultChoices(TODAY), filters: { ...NO_FILTERS, kit: [] } })
+    expect(href).toContain('empty=kit')
+    expectRefused({ empty: 'kit' }, 'Choose at least one kit type.')
+    expectRefused({ empty: 'line' }, 'Choose at least one product line.')
+    const { choices } = parse({ empty: 'item', period: '2026-05', count: '3' })
+    expect(choices).toMatchObject({ periods: ['2026-05'], count: '3', filters: { item: [] } })
+  })
+
+  it('refuses wrong and repeated values', () => {
+    expectRefused({ status: 'old' }, 'The page address has an unknown status filter.')
+    expectRefused({ status: ['active', 'inactive'] }, 'The page address has more than one status filter.')
+    expectRefused({ group: 'kit' }, 'The page address has an unknown grouping.')
+    expectRefused({ hide: '1' }, 'The page address has an unknown setting to hide empty items.')
+    expectRefused({ line: ['a', 'a'] }, 'The page address has the same product line more than once.')
+    expectRefused({ source: ['Amazon', ' amazon'] }, 'The page address has the same source more than once.')
+    expectRefused({ empty: 'status' }, 'The page address has an unknown filter with nothing selected.')
+    expectRefused({ empty: ['kit', 'kit'] }, 'The page address has the same filter with nothing selected more than once.')
+    expectRefused(
+      { empty: 'kit', kit: 'k1' },
+      'The page address has a choice for kit type, and also says that nothing is selected.'
+    )
   })
 })

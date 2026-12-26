@@ -11,6 +11,7 @@
 import type { CogsView } from './cogs-view'
 import { formatDollars, formatUnits, type ColumnNotes, type ValueColumn, type ValueView } from './inventory-value'
 import type { Difference, MovementPeriod, MovementView } from './movement-view'
+import type { GroupProblem } from './report-groups'
 
 // "1 item", "2 items"
 const countItems = (count: number) => `${count} ${count === 1 ? 'item' : 'items'}`
@@ -98,6 +99,16 @@ export function movementNotes({
         ? null
         : `The dollar totals do not add up, because the items with no cost are missing from some of them. Closing differs from the formula by ${formatDollars(explainedDifference, true)}.`,
   }
+}
+
+// ---- Groups ------------------------------------------------------------------
+
+export function groupFailures(problems: GroupProblem[]): string[] {
+  if (problems.length === 0) return []
+  return [
+    'The subtotals do not add up to the grand total, so do not rely on them. Each difference is the grand total minus the subtotals.',
+    ...problems.map((problem) => `${problem.place}: ${describeDifference(problem)}`),
+  ]
 }
 
 // ---- COGS by report line -----------------------------------------------------

@@ -20,10 +20,32 @@
 //             2026-12-01..2026-12-24 for custom dates
 //   date      only with mode=dates. Repeated for each date.
 //
+// The filters. Without them, the report has all items (see lib/report-filters.ts):
+//   line      the id of a product line, or "none". Repeated for each one.
+//   kit       the id of a kit type. Repeated for each one.
+//   source    a source as text. Empty means "No source". Repeated for each one.
+//   item      the id of an item. Repeated for each one.
+//   status    all (default), active or inactive
+//   empty     the name of a list filter above in which nothing is selected. It
+//             always gives an error message.
+// Not for the COGS view:
+//   group     item (default), line or source
+//   hide      yes or no (default): hide items with zero stock and no activity
+//
 // There is no database code here, so it can be tested on its own.
 // -----------------------------------------------------------------------------
 
 import { formatDateOnly, validateCalendarDate } from './dates'
+import {
+  FILTER_NAMES,
+  LIST_FILTERS,
+  NO_FILTERS,
+  sourceKey,
+  STATUSES,
+  type ListFilter,
+  type ReportFilters,
+} from './report-filters'
+import { GROUPINGS, type Grouping } from './report-groups'
 import { MAX_PERIODS, type Period } from './reports'
 
 export const REPORT_VIEWS = ['value', 'movement', 'cogs'] as const
@@ -52,6 +74,9 @@ export type ReportChoices = {
   count: string
   periods: string[]
   dates: string[]
+  filters: ReportFilters
+  group: Grouping // not used by the COGS view
+  hideEmpty: boolean // not used by the COGS view
 }
 
 // What Next.js hands a page: a repeated value (?date=a&date=b) arrives as a list
@@ -230,6 +255,9 @@ export function defaultChoices(today: string): ReportChoices {
     count: '2',
     periods: defaultPeriods('month', 'previous', today),
     dates: [today, wholeMonths(today, -1, 1).end], // today and the end of last month
+    filters: NO_FILTERS,
+    group: 'item',
+    hideEmpty: false,
   }
 }
 
@@ -244,14 +272,24 @@ const VALUE_NAMES = {
   count: 'number of periods',
   period: 'period',
   date: 'date',
+  line: 'product line filter',
+  kit: 'kit type filter',
+  source: 'source filter',
+  item: 'item filter',
+  status: 'status filter',
+  empty: 'filter with nothing selected',
+  group: 'grouping',
+  hide: 'setting to hide empty items',
 } as const
 type Key = keyof typeof VALUE_NAMES
 
 // The address values that a set of choices uses
-function keysFor({ mode, compare }: Pick<ReportChoices, 'mode' | 'compare'>): Key[] {
-  if (mode === 'dates') return ['view', 'mode', 'date']
-  if (compare === 'choose') return ['view', 'mode', 'type', 'compare', 'period']
-  return ['view', 'mode', 'type', 'compare', 'count', 'period']
+function keysFor({ view, mode, compare }: Pick<ReportChoices, 'view' | 'mode' | 'compare'>): Key[] {
+  const filters: Key[] = [...LIST_FILTERS, 'status', 'empty']
+  const rest: Key[] = view === 'cogs' ? filters : [...filters, 'group', 'hide']
+  if (mode === 'dates') return ['view', 'mode', 'date', ...rest]
+  if (compare === 'choose') return ['view', 'mode', 'type', 'compare', 'period', ...rest]
+  return ['view', 'mode', 'type', 'compare', 'count', 'period', ...rest]
 }
 
 // Read the address. `periods` and `dates` are ready for lib/reports.ts, oldest
@@ -294,6 +332,36 @@ export function parseReportSearch(params: RawSearchParams, today: string): {
   choices.compare = readOption('compare', COMPARISONS, choices.compare)
   choices.periods = defaultPeriods(choices.type, choices.compare, today)
 
+  // The chosen values of each filter. Whether they exist is checked later, in
+  // lib/report-filters.ts, because that needs the data.
+  function readFilters(): ReportFilters {
+    const filters = { ...NO_FILTERS, status: readOption('status', STATUSES, 'all') }
+    for (const key of LIST_FILTERS) {
+      const values = readAll(key)
+      filters[key] = values
+      const different = new Set(values?.map((value) => (key === 'source' ? sourceKey(value) : value)))
+      if (values !== null && different.size < values.length) {
+        errors.push(`The page address has the same ${FILTER_NAMES[key].one} more than once.`)
+      }
+    }
+    const empty = readAll('empty') ?? []
+    if (new Set(empty).size < empty.length) {
+      errors.push(`The page address has the same ${VALUE_NAMES.empty} more than once.`)
+      return filters
+    }
+    for (const name of empty) {
+      const key = LIST_FILTERS.find((filter): filter is ListFilter => filter === name)
+      if (key === undefined) {
+        errors.push(`The page address has an unknown ${VALUE_NAMES.empty}.`)
+        continue
+      }
+      if (filters[key] !== null) errors.push(`The page address has a choice for ${FILTER_NAMES[key].one}, and also says that nothing is selected.`)
+      else errors.push(`Choose at least one ${FILTER_NAMES[key].one}.`)
+      filters[key] = filters[key] ?? []
+    }
+    return filters
+  }
+
   // The other views show what happened during a period, so they have nothing for
   // a single date. The form goes back to periods, and keeps the dates for the
   // Inventory value view.
@@ -303,8 +371,13 @@ export function parseReportSearch(params: RawSearchParams, today: string): {
     choices.dates = readAll('date') ?? choices.dates
   }
 
-  // The rest cannot be understood without these four
-  if (errors.length > 0) return result([], [])
+  // Problems so far mean that the rest cannot be understood. The filters are read
+  // first, so the form still shows them, but a problem in them does not stop here.
+  const isUnclear = errors.length > 0
+  choices.group = readOption('group', GROUPINGS, choices.group)
+  choices.hideEmpty = readOption('hide', ['yes', 'no'], 'no') === 'yes'
+  choices.filters = readFilters()
+  if (isUnclear) return result([], [])
 
   // A value that these choices do not use would otherwise be ignored silently
   const used = keysFor(choices)
@@ -392,7 +465,8 @@ function tooEarly(): string {
 }
 
 // Build the page address for a set of choices. Every choice is written out, also
-// when it is the default, so a bookmark still means the same next month.
+// when it is the default, so a bookmark still means the same next month. Only
+// filters, grouping and hiding are left out when they are not used.
 export function buildReportsHref(choices: ReportChoices): string {
   return `/reports?${choicesToQuery(choices).toString()}`
 }
@@ -406,6 +480,7 @@ export function buildExportHref(choices: ReportChoices, format: 'xlsx' | 'csv'):
 
 function choicesToQuery(choices: ReportChoices): URLSearchParams {
   const params = new URLSearchParams()
+  const { filters } = choices
   const values: Record<Key, string[]> = {
     view: [choices.view],
     mode: [choices.mode],
@@ -414,6 +489,14 @@ function choicesToQuery(choices: ReportChoices): URLSearchParams {
     count: [choices.count],
     period: choices.periods,
     date: choices.dates,
+    line: filters.line ?? [],
+    kit: filters.kit ?? [],
+    source: filters.source ?? [],
+    item: filters.item ?? [],
+    status: filters.status === 'all' ? [] : [filters.status],
+    empty: LIST_FILTERS.filter((key) => filters[key]?.length === 0),
+    group: choices.group === 'item' ? [] : [choices.group],
+    hide: choices.hideEmpty ? ['yes'] : [],
   }
   for (const key of keysFor(choices)) {
     for (const value of values[key]) params.append(key, value)

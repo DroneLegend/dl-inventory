@@ -16,6 +16,7 @@ import {
   groupStart,
   ItemCells,
   ItemSubHeadings,
+  NoCostNote,
   NUMBER_CELL,
   ReportTitle,
   SubHeading,
@@ -147,12 +148,7 @@ function LineCells({ cells, section, periodKeys }: CellsProps<LineCell>) {
           <td className={NUMBER_CELL} />
           <td className={NUMBER_CELL}>
             <Dollars amount={dollars} isExcluded={isExcluded} section={section} />
-            {/* The dollars shown are not everything, so say what is missing */}
-            {dollars !== null && noCostItems > 0 && (
-              <div className="text-xs font-normal text-amber-700">
-                {noCostItems === 1 ? '1 item has no cost' : `${noCostItems} items have no cost`}
-              </div>
-            )}
+            <NoCostNote dollars={dollars} noCostItems={noCostItems} />
           </td>
         </Fragment>
       ))}

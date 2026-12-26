@@ -11,13 +11,16 @@ import {
   Amount,
   ColumnHeadings,
   FailureBox,
+  GroupHeadingRow,
   groupStart,
   ItemCells,
   ItemHeadings,
+  NoCostNote,
   NoItemsRow,
   NUMBER_CELL,
   ReportTitle,
   SubHeading,
+  SubtotalRow,
   TableBox,
   TotalCells,
   Units,
@@ -27,16 +30,21 @@ import {
   MOVEMENT_COLUMNS,
   type MovementPeriod,
   type MovementView,
+  type MovementViewRow,
 } from '@/lib/movement-view'
-import { movementFailures, movementNotes } from '@/lib/report-notes'
+import type { Grouped, MovementGroup, Subtotal } from '@/lib/report-groups'
+import { groupFailures, movementFailures, movementNotes } from '@/lib/report-notes'
 import type { MovementRow } from '@/lib/reports'
 import { cn } from '@/lib/utils'
 
-export default function MovementTable({ view, runAt }: {
+export default function MovementTable({ view, grouped, runAt }: {
   view: MovementView
+  grouped?: Grouped<MovementGroup> // only when the rows are in groups
   runAt: string // for example "Dec 24, 2026, 3:15 PM"
 }) {
   const { periods, rows, hasFailures } = view
+  const groupProblems = groupFailures(grouped?.problems ?? [])
+  const numberColumns = periods.length * MOVEMENT_COLUMNS.length
   const totalsFailed = periods.some((period) => period.failedTotals !== null)
 
   return (
@@ -52,6 +60,8 @@ export default function MovementTable({ view, runAt }: {
       ) : (
         <p className="text-sm text-green-700">Every item that could be checked balances.</p>
       )}
+
+      {groupProblems.length > 0 && <FailureBox lines={groupProblems} />}
 
       <TableBox label="Movement table">
         <thead className="sticky top-0 z-20">
@@ -70,27 +80,33 @@ export default function MovementTable({ view, runAt }: {
           </tr>
         </thead>
 
-        <tbody>
-          {rows.map((row) => (
-            <tr key={row.itemId}
-                className={cn('[&>*]:border-b [&>*]:border-slate-100', row.isFailed && 'bg-red-50 text-red-700')}>
-              <ItemCells sku={row.sku} name={row.name} isFailed={row.isFailed} />
-              {row.cells.map((cell, i) => (
-                <Fragment key={periods[i].key}>
-                  <MovementCells amounts={cell} isExcluded={cell.isExcluded} periodIndex={i} />
-                </Fragment>
-              ))}
-            </tr>
-          ))}
-          {rows.length === 0 && <NoItemsRow span={2 + periods.length * MOVEMENT_COLUMNS.length} />}
-        </tbody>
+        {grouped && rows.length > 0 ? (
+          grouped.groups.map((group) => (
+            <tbody key={group.key}>
+              <GroupHeadingRow name={group.name} span={numberColumns} />
+              {group.rows.map((row) => <ItemRow key={row.itemId} row={row} periods={periods} />)}
+              <SubtotalRow name={group.name}>
+                {group.cells.map((cells, i) => (
+                  <Fragment key={periods[i].key}>
+                    <MovementCells subtotalOf={(key) => cells[key]} isExcluded={group.isExcluded} periodIndex={i} />
+                  </Fragment>
+                ))}
+              </SubtotalRow>
+            </tbody>
+          ))
+        ) : (
+          <tbody>
+            {rows.map((row) => <ItemRow key={row.itemId} row={row} periods={periods} />)}
+            {rows.length === 0 && <NoItemsRow span={2 + numberColumns} />}
+          </tbody>
+        )}
 
         <tfoot className={cn('font-semibold', totalsFailed ? 'bg-red-50 text-red-700' : 'bg-slate-50 text-slate-800')}>
           <tr className="[&>*]:border-t-2 [&>*]:border-t-slate-300">
             <TotalCells isFailed={totalsFailed} />
             {periods.map((period, i) => (
               <Fragment key={period.key}>
-                <MovementCells amounts={period.totals} isExcluded={false} periodIndex={i} />
+                <MovementCells subtotalOf={columnOf(period.totals)} isExcluded={false} periodIndex={i} />
               </Fragment>
             ))}
           </tr>
@@ -107,15 +123,37 @@ export default function MovementTable({ view, runAt }: {
 
 // ---- Pieces ------------------------------------------------------------------
 
+// One item, with every period
+function ItemRow({ row, periods }: { row: MovementViewRow; periods: MovementPeriod[] }) {
+  return (
+    <tr className={cn('[&>*]:border-b [&>*]:border-slate-100', row.isFailed && 'bg-red-50 text-red-700')}>
+      <ItemCells sku={row.sku} name={row.name} isFailed={row.isFailed} />
+      {row.cells.map((cell, i) => (
+        <Fragment key={periods[i].key}>
+          <MovementCells subtotalOf={columnOf(cell)} isExcluded={cell.isExcluded} periodIndex={i} />
+        </Fragment>
+      ))}
+    </tr>
+  )
+}
+
+type MovementColumn = (typeof MOVEMENT_COLUMNS)[number]['key']
+
+// One column of an item or of the totals row, in the shape of a subtotal. Only
+// the subtotals of groups say how many items have no cost.
+const columnOf = ({ units, dollars }: Pick<MovementRow, 'units' | 'dollars'>) =>
+  (key: MovementColumn): Subtotal => ({ units: units[key], dollars: dollars[key], noCostItems: 0 })
+
 // The six cells of one period: units, with the dollars below them
-function MovementCells({ amounts: { units, dollars }, isExcluded, periodIndex }: {
-  amounts: Pick<MovementRow, 'units' | 'dollars'>
+function MovementCells({ subtotalOf, isExcluded, periodIndex }: {
+  subtotalOf: (column: MovementColumn) => Subtotal
   isExcluded: boolean
   periodIndex: number
 }) {
   return (
     <>
       {MOVEMENT_COLUMNS.map(({ key }, i) => {
+        const { units, dollars, noCostItems } = subtotalOf(key)
         const isBalance = key === 'opening' || key === 'closing'
         // These two can go either way, so they always show a plus or minus sign
         const showSign = key === 'adjustments' || key === 'costChange'
@@ -124,13 +162,14 @@ function MovementCells({ amounts: { units, dollars }, isExcluded, periodIndex }:
             <div>
               {/* A cost change moves no units. The space keeps its dollars in line. */}
               {key === 'costChange' ? '\u00a0'
-                : isBalance ? <Units units={units[key]} />
-                : formatUnits(units[key], showSign)}
+                : isBalance ? <Units units={units} />
+                : formatUnits(units, showSign)}
             </div>
             <div className="text-xs font-normal">
-              <Amount amount={dollars[key]} isExcluded={isExcluded}
+              <Amount amount={dollars} isExcluded={isExcluded}
                       format={(amount) => formatDollars(amount, showSign)} />
             </div>
+            <NoCostNote dollars={dollars} noCostItems={noCostItems} />
           </td>
         )
       })}
