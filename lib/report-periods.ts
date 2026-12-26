@@ -1,0 +1,420 @@
+// -----------------------------------------------------------------------------
+// Report Periods
+// -----------------------------------------------------------------------------
+// Turns the raw values in the page address (?type=month&period=2026-12&...) into
+// the periods or dates of a report, and gives each period its name.
+//
+// Anyone can type anything into the address bar, so nothing in it is trusted. A
+// value that is missing gets its default. A value that is there but wrong gives
+// an error message, and the page must then show no numbers.
+//
+// The address holds:
+//   mode      periods (default) or dates
+//   type      day, week, month (default), quarter, year or custom
+//   compare   previous (default), earlier or choose
+//   count     1 to 12, default 2. Not used with "choose".
+//   period    the chosen period. Repeated for each one with "choose".
+//             2026-12-24 for a day, or for the week that contains that day
+//             2026-12, 2026-Q4 or 2026 for a month, quarter or year
+//             2026-12-01..2026-12-24 for custom dates
+//   date      only with mode=dates. Repeated for each date.
+//
+// There is no database code here, so it can be tested on its own.
+// -----------------------------------------------------------------------------
+
+import { formatDateOnly, validateCalendarDate } from './dates'
+import { MAX_PERIODS, type Period } from './reports'
+
+export const REPORT_MODES = ['periods', 'dates'] as const
+export const PERIOD_TYPES = ['day', 'week', 'month', 'quarter', 'year', 'custom'] as const
+export const COMPARISONS = ['previous', 'earlier', 'choose'] as const
+
+export type ReportMode = (typeof REPORT_MODES)[number]
+export type PeriodType = (typeof PERIOD_TYPES)[number]
+export type Comparison = (typeof COMPARISONS)[number]
+
+// What the form shows. Count, periods and dates stay text, exactly as in the
+// address, so the form can still show a value that was refused.
+export type ReportChoices = {
+  mode: ReportMode
+  type: PeriodType
+  compare: Comparison
+  count: string
+  periods: string[]
+  dates: string[]
+}
+
+// What Next.js hands a page: a repeated value (?date=a&date=b) arrives as a list
+export type RawSearchParams = Record<string, string | string[] | undefined>
+
+// Nothing in this app is older. This catches typing mistakes such as "0206".
+const EARLIEST_DATE = '2000-01-01'
+
+// ---- Date math ---------------------------------------------------------------
+// All of it is done in UTC, so no time zone can shift a day.
+
+function toDate(date: string): Date {
+  const [year, month, day] = date.split('-').map(Number)
+  return new Date(Date.UTC(year, month - 1, day))
+}
+
+function toText(date: Date): string {
+  return date.toISOString().slice(0, 10)
+}
+
+function addDays(date: string, days: number): string {
+  const result = toDate(date)
+  result.setUTCDate(result.getUTCDate() + days)
+  return toText(result)
+}
+
+// The number of days in a period, counting both its first and last day
+function countDays({ start, end }: Period): number {
+  return Math.round((toDate(end).getTime() - toDate(start).getTime()) / 86_400_000) + 1
+}
+
+// The same day in an earlier year. February 29 becomes February 28 in a year
+// that has no February 29.
+function yearsBefore(date: string, years: number): string {
+  const [year, month, day] = date.split('-').map(Number)
+  const lastDayOfMonth = new Date(Date.UTC(year - years, month, 0)).getUTCDate()
+  return toText(new Date(Date.UTC(year - years, month - 1, Math.min(day, lastDayOfMonth))))
+}
+
+// Whole months: `length` months, starting `offset` months from the month of `date`
+function wholeMonths(date: string, offset: number, length: number): Period {
+  const [year, month] = date.split('-').map(Number)
+  return {
+    start: toText(new Date(Date.UTC(year, month - 1 + offset, 1))),
+    // Day 0 of a month is the last day of the month before it
+    end: toText(new Date(Date.UTC(year, month - 1 + offset + length, 0))),
+  }
+}
+
+// The Sunday-to-Saturday week that contains a date
+function weekOf(date: string): Period {
+  const start = addDays(date, -toDate(date).getUTCDay()) // getUTCDay: Sunday is 0
+  return { start, end: addDays(start, 6) }
+}
+
+const MONTHS_IN = { month: 1, quarter: 3, year: 12 } as const
+
+// The day, week, month, quarter or year that contains a date
+function periodContaining(type: Exclude<PeriodType, 'custom'>, date: string): Period {
+  switch (type) {
+    case 'day': return { start: date, end: date }
+    case 'week': return weekOf(date)
+    case 'month': return wholeMonths(date, 0, 1)
+    // Go back to the first month of the quarter
+    case 'quarter': return wholeMonths(date, -((Number(date.slice(5, 7)) - 1) % 3), 3)
+    case 'year': return wholeMonths(`${date.slice(0, 4)}-01-01`, 0, 12)
+  }
+}
+
+// ---- Building the periods to compare -----------------------------------------
+
+// The chosen period followed by the ones to compare it with, newest first
+export function buildPeriods(
+  type: PeriodType,
+  chosen: Period,
+  compare: 'previous' | 'earlier',
+  count: number
+): Period[] {
+  // The period that is `steps` before the chosen one (0 = the chosen one)
+  function stepBack(steps: number): Period {
+    if (steps === 0) return chosen
+
+    if (type === 'month' || type === 'quarter' || type === 'year') {
+      const length = MONTHS_IN[type]
+      return wholeMonths(chosen.start, -steps * (compare === 'previous' ? length : 12), length)
+    }
+
+    // Days, weeks and custom dates: the same number of days directly before
+    if (compare === 'previous') {
+      const days = steps * countDays(chosen)
+      return { start: addDays(chosen.start, -days), end: addDays(chosen.end, -days) }
+    }
+
+    // The same dates in an earlier year fall on other weekdays, so a week
+    // becomes the Sunday-to-Saturday week closest to them. That is the week that
+    // contains the third day after the same start date.
+    if (type === 'week') return weekOf(addDays(yearsBefore(chosen.start, steps), 3))
+
+    return { start: yearsBefore(chosen.start, steps), end: yearsBefore(chosen.end, steps) }
+  }
+  return Array.from({ length: count }, (_, steps) => stepBack(steps))
+}
+
+// ---- Periods as text in the address ------------------------------------------
+
+// Write a period the way the address holds it
+function periodText(type: PeriodType, { start, end }: Period): string {
+  switch (type) {
+    case 'day':
+    case 'week': return start
+    case 'month': return start.slice(0, 7)
+    case 'quarter': return `${start.slice(0, 4)}-Q${Math.ceil(Number(start.slice(5, 7)) / 3)}`
+    case 'year': return start.slice(0, 4)
+    case 'custom': return `${start}..${end}`
+  }
+}
+
+type PeriodResult = { period: Period; error: null } | { period: null; error: string }
+
+// Read one period from the address
+function readPeriod(type: PeriodType, text: string): PeriodResult {
+  const refuse = (error: string): PeriodResult => ({ period: null, error })
+  const accept = (period: Period): PeriodResult => ({ period, error: null })
+
+  switch (type) {
+    case 'day':
+    case 'week': {
+      const { date, error } = validateCalendarDate(text)
+      return error !== null ? refuse(error) : accept(periodContaining(type, date))
+    }
+    case 'month':
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(text)) return refuse('Choose a month and a 4-digit year.')
+      return accept(periodContaining('month', `${text}-01`))
+    case 'quarter': {
+      const match = text.match(/^(\d{4})-Q([1-4])$/)
+      if (!match) return refuse('Choose a quarter and a 4-digit year.')
+      const firstMonth = String(Number(match[2]) * 3 - 2).padStart(2, '0')
+      return accept(periodContaining('quarter', `${match[1]}-${firstMonth}-01`))
+    }
+    case 'year':
+      if (!/^\d{4}$/.test(text)) return refuse('Enter a 4-digit year.')
+      return accept(periodContaining('year', `${text}-01-01`))
+    case 'custom': {
+      const [startText, endText = '', ...rest] = text.split('..')
+      if (rest.length > 0) return refuse('Choose one start date and one end date.')
+      const start = validateCalendarDate(startText)
+      if (start.error !== null) return refuse(`Start date: ${start.error}`)
+      const end = validateCalendarDate(endText)
+      if (end.error !== null) return refuse(`End date: ${end.error}`)
+      if (start.date > end.date) return refuse('The start date must be on or before the end date.')
+      return accept({ start: start.date, end: end.date })
+    }
+  }
+}
+
+// ---- Defaults ----------------------------------------------------------------
+
+// The periods to start from: the current one, plus the one before it when the
+// admin chooses each period. Custom dates start as this month up to today.
+export function defaultPeriods(type: PeriodType, compare: Comparison, today: string): string[] {
+  const current =
+    type === 'custom'
+      ? { start: wholeMonths(today, 0, 1).start, end: today }
+      : periodContaining(type, today)
+  return buildPeriods(type, current, 'previous', compare === 'choose' ? 2 : 1)
+    .map((period) => periodText(type, period))
+}
+
+// This month and the previous month
+export function defaultChoices(today: string): ReportChoices {
+  return {
+    mode: 'periods',
+    type: 'month',
+    compare: 'previous',
+    count: '2',
+    periods: defaultPeriods('month', 'previous', today),
+    dates: [today, wholeMonths(today, -1, 1).end], // today and the end of last month
+  }
+}
+
+// ---- Reading and writing the address -----------------------------------------
+
+// How each address value is called in messages
+const VALUE_NAMES = {
+  mode: 'mode',
+  type: 'period type',
+  compare: 'comparison',
+  count: 'number of periods',
+  period: 'period',
+  date: 'date',
+} as const
+type Key = keyof typeof VALUE_NAMES
+
+// The address values that a set of choices uses
+function keysFor({ mode, compare }: Pick<ReportChoices, 'mode' | 'compare'>): Key[] {
+  if (mode === 'dates') return ['mode', 'date']
+  if (compare === 'choose') return ['mode', 'type', 'compare', 'period']
+  return ['mode', 'type', 'compare', 'count', 'period']
+}
+
+// Read the address. `periods` and `dates` are ready for lib/reports.ts, oldest
+// first, and only the one that matches the mode is filled. Both are empty when
+// there are errors.
+export function parseReportSearch(params: RawSearchParams, today: string): {
+  choices: ReportChoices
+  periods: Period[]
+  dates: string[]
+  errors: string[]
+} {
+  const choices = defaultChoices(today)
+  const errors: string[] = []
+  const result = (periods: Period[], dates: string[]) =>
+    errors.length > 0
+      ? { choices, periods: [], dates: [], errors }
+      : { choices, periods, dates, errors }
+
+  // Every value given for a key, or null if it is not in the address at all
+  function readAll(key: Key): string[] | null {
+    const value = params[key]
+    if (value === undefined) return null
+    return (Array.isArray(value) ? value : [value]).map((text) => text.trim())
+  }
+
+  // One value from a fixed list. Two values contradict each other, so they are
+  // refused instead of picking one of them.
+  function readOption<T extends string>(key: Key, options: readonly T[], fallback: T): T {
+    const values = readAll(key)
+    if (values === null) return fallback
+    const option = options.find((o) => o === values[0])
+    if (values.length > 1) errors.push(`The page address has more than one ${VALUE_NAMES[key]}.`)
+    else if (option === undefined) errors.push(`The page address has an unknown ${VALUE_NAMES[key]}.`)
+    return option ?? fallback
+  }
+
+  choices.mode = readOption('mode', REPORT_MODES, choices.mode)
+  choices.type = readOption('type', PERIOD_TYPES, choices.type)
+  choices.compare = readOption('compare', COMPARISONS, choices.compare)
+  choices.periods = defaultPeriods(choices.type, choices.compare, today)
+  // The rest cannot be understood without these three
+  if (errors.length > 0) return result([], [])
+
+  // A value that these choices do not use would otherwise be ignored silently
+  const used = keysFor(choices)
+  for (const key of Object.keys(VALUE_NAMES) as Key[]) {
+    if (params[key] !== undefined && !used.includes(key)) {
+      errors.push(`The page address has a ${VALUE_NAMES[key]}, which these choices do not use.`)
+    }
+  }
+
+  // ---- Balances on dates ----
+  if (choices.mode === 'dates') {
+    choices.dates = readAll('date') ?? choices.dates
+    if (choices.dates.length > MAX_PERIODS) errors.push(`Choose from 1 to ${MAX_PERIODS} dates.`)
+
+    const seen = new Set<string>()
+    choices.dates.forEach((text, i) => {
+      const { date, error } = validateCalendarDate(text)
+      if (error !== null) errors.push(`Date ${i + 1}: ${error}`)
+      else if (date > today) errors.push(`Date ${i + 1}: ${formatDateOnly(date)} is in the future.`)
+      else if (date < EARLIEST_DATE) errors.push(`Date ${i + 1}: ${tooEarly()}`)
+      else if (seen.has(date)) errors.push(`Date ${i + 1}: ${formatDateOnly(date)} is chosen more than once.`)
+      else seen.add(date)
+    })
+    return result([], Array.from(seen).sort())
+  }
+
+  // ---- Periods ----
+  choices.periods = readAll('period') ?? choices.periods
+
+  let count = choices.periods.length
+  if (choices.compare === 'choose') {
+    if (count > MAX_PERIODS) errors.push(`Choose from 1 to ${MAX_PERIODS} periods.`)
+  } else {
+    if (count > 1) errors.push('The page address has more than one period. Choose one period to compare.')
+    const counts = readAll('count') ?? [choices.count]
+    choices.count = counts[0] ?? ''
+    count = Number(choices.count)
+    if (counts.length > 1) {
+      errors.push('The page address has more than one number of periods.')
+    } else if (!/^\d+$/.test(choices.count) || count < 1 || count > MAX_PERIODS) {
+      errors.push(`The number of periods must be a whole number from 1 to ${MAX_PERIODS}.`)
+    }
+  }
+
+  // A period that has not ended stops at today, so compare periods that way
+  const lastDay = (period: Period) => (period.end > today ? today : period.end)
+
+  const chosen: Period[] = []
+  const seen = new Set<string>()
+  choices.periods.forEach((text, i) => {
+    const label = choices.compare === 'choose' ? `Period ${i + 1}` : 'Period'
+    const { period, error } = readPeriod(choices.type, text)
+    if (error !== null) {
+      errors.push(`${label}: ${error}`)
+      return
+    }
+    if (period.start < EARLIEST_DATE) {
+      errors.push(`${label}: ${tooEarly()}`)
+      return
+    }
+    const { name } = periodHeading(choices.type, period)
+    const id = `${period.start} ${lastDay(period)}`
+    if (period.start > today) errors.push(`${label}: ${name} is in the future.`)
+    else if (seen.has(id)) errors.push(`${label}: ${name} is chosen more than once.`)
+    seen.add(id)
+    chosen.push(period)
+  })
+  if (errors.length > 0) return result([], [])
+
+  const periods =
+    choices.compare === 'choose'
+      ? chosen
+      : buildPeriods(choices.type, chosen[0], choices.compare, count)
+  if (periods.some((period) => period.start < EARLIEST_DATE)) {
+    errors.push(`These periods go back too far. ${tooEarly()}`)
+  }
+
+  // Oldest first. Values are those at the end of a period, so the end decides.
+  const sortKey = (period: Period) => `${lastDay(period)} ${period.start}`
+  return result(periods.sort((a, b) => (sortKey(a) < sortKey(b) ? -1 : 1)), [])
+}
+
+function tooEarly(): string {
+  return `The earliest date is ${formatDateOnly(EARLIEST_DATE)}.`
+}
+
+// Build the page address for a set of choices. Every choice is written out, also
+// when it is the default, so a bookmark still means the same next month.
+export function buildReportsHref(choices: ReportChoices): string {
+  const params = new URLSearchParams()
+  const values: Record<Key, string[]> = {
+    mode: [choices.mode],
+    type: [choices.type],
+    compare: [choices.compare],
+    count: [choices.count],
+    period: choices.periods,
+    date: choices.dates,
+  }
+  for (const key of keysFor(choices)) {
+    for (const value of values[key]) params.append(key, value)
+  }
+  return `/reports?${params.toString()}`
+}
+
+// ---- Names -------------------------------------------------------------------
+
+// "Dec 1", from "Dec 1, 2026"
+function withoutYear(date: string): string {
+  return formatDateOnly(date).split(',')[0]
+}
+
+// The name of a period, and its dates when the name does not already say them.
+// Example: "December 2026" and "Dec 1 to Dec 24".
+export function periodHeading(
+  type: PeriodType,
+  { start, end }: Period
+): { name: string; dates: string | null } {
+  const year = start.slice(0, 4)
+  // The years are only needed when they differ, because the name has the year
+  const dates =
+    year === end.slice(0, 4)
+      ? `${withoutYear(start)} to ${withoutYear(end)}`
+      : `${formatDateOnly(start)} to ${formatDateOnly(end)}`
+
+  switch (type) {
+    case 'day': return { name: formatDateOnly(start), dates: null }
+    case 'week': return { name: `Week of ${formatDateOnly(start)}`, dates }
+    case 'month': {
+      const month = toDate(start).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long' })
+      return { name: `${month} ${year}`, dates }
+    }
+    case 'quarter': return { name: periodText('quarter', { start, end }).replace(/(.*)-(.*)/, '$2 $1'), dates }
+    case 'year': return { name: year, dates }
+    case 'custom': return { name: `${formatDateOnly(start)} to ${formatDateOnly(end)}`, dates: null }
+  }
+}

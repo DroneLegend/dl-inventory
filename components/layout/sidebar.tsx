@@ -12,6 +12,7 @@ import {
   LayoutDashboard, // Dashboard icon
   Package,         // Inventory icon
   ArrowLeftRight,  // Transactions icon
+  ChartColumn,     // Reports icon
   Boxes,           // Kit types icon
   Users,           // User management icon
   Bell,            // Alert settings icon
@@ -34,6 +35,7 @@ const adminNav: NavItem[] = [
   { label: 'Warehouse',    href: '/warehouse',    icon: Warehouse },  // Admin shortcut to warehouse view
   { label: 'Inventory',    href: '/inventory',    icon: Package },
   { label: 'Transactions', href: '/transactions', icon: ArrowLeftRight },
+  { label: 'Reports',      href: '/reports',      icon: ChartColumn },
   { label: 'Kit Types',    href: '/kits',         icon: Boxes },
   { label: 'Users',        href: '/users',        icon: Users },
   { label: 'Alerts',       href: '/alerts',       icon: Bell },

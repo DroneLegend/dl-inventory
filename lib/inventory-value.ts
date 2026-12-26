@@ -1,0 +1,196 @@
+// -----------------------------------------------------------------------------
+// Inventory Value View
+// -----------------------------------------------------------------------------
+// Arranges the results of lib/reports.ts as the Inventory value table: one row
+// for each item, one column for each period or date, and the change from the
+// first column to the last. Units, costs and values come from lib/reports.ts.
+//
+// There is no database code here, so it can be tested on its own.
+// -----------------------------------------------------------------------------
+
+import { formatDateOnly } from './dates'
+import { periodHeading, type PeriodType } from './report-periods'
+import type { BalanceRow, DateBalances, PeriodReport } from './reports'
+
+type Item = { id: string; sku: string; name: string; is_active: boolean }
+
+// One period or date, with every item's balance at its end
+export type ValueColumn = {
+  key: string
+  name: string // "December 2026"
+  dates: string | null // "Dec 1 to Dec 24", or null if the name says it all
+  isToDate: boolean
+  balances: BalanceRow[]
+  totals: { units: number; value: number } // known dollars only
+  noCostItems: number
+  // Excluded items with stock, or in a period also those with any activity
+  excludedItemIds: string[]
+  // Items whose movements do not add up to their closing balance
+  failedItemIds: string[]
+}
+
+export type Change = {
+  units: number
+  value: number | null // null when either value is unknown
+  percent: number | null // null when it cannot be worked out ("n/a")
+}
+
+export type ValueRow = {
+  itemId: string
+  sku: string
+  name: string
+  isExcluded: boolean
+  cells: BalanceRow[] // one for each column, in the same order
+  change: Change | null // null when there is only one column
+}
+
+export type ColumnNotes = {
+  noCostItems: number
+  noCostSkus: string[]
+  excludedSkus: string[]
+  failedSkus: string[]
+}
+
+export type ValueView = {
+  rows: ValueRow[]
+  totalChange: Change | null
+  notes: ColumnNotes[] // one for each column, in the same order
+  // Items with a known value in only one of the first and last columns. The
+  // change in the total includes their whole value, which is not a real change.
+  partlyKnownSkus: string[]
+}
+
+// ---- Columns -----------------------------------------------------------------
+
+// Each period, with the balances at its end
+export function columnsFromPeriods(reports: PeriodReport[], type: PeriodType): ValueColumn[] {
+  return reports.map(({ start, end, isToDate, movement: { rows, totals } }) => ({
+    key: `${start}_${end}`,
+    ...periodHeading(type, { start, end }),
+    isToDate,
+    balances: rows.map((row) => ({
+      itemId: row.itemId,
+      isExcluded: row.isExcluded,
+      units: row.units.closing,
+      unitCost: row.closingUnitCost,
+      value: row.dollars.closing,
+    })),
+    totals: { units: totals.units.closing, value: totals.dollars.closing },
+    // Only the closing value counts here. totals.noCostItems also counts items
+    // whose cost was missing only earlier in the period.
+    noCostItems: totals.noCostItemsByColumn.closing,
+    excludedItemIds: rows
+      .filter((row) => row.isExcluded && row.hasStockOrActivity)
+      .map((row) => row.itemId),
+    failedItemIds: rows
+      .filter((row) => row.unitCheck.status === 'failed' || row.dollarCheck.status === 'failed')
+      .map((row) => row.itemId),
+  }))
+}
+
+// Each date, with the balances at the end of that day
+export function columnsFromDates(balances: DateBalances[]): ValueColumn[] {
+  return balances.map(({ date, rows, totals }) => ({
+    key: date,
+    name: formatDateOnly(date),
+    dates: null,
+    isToDate: false,
+    balances: rows,
+    totals: { units: totals.units, value: totals.value },
+    noCostItems: totals.noCostItems,
+    excludedItemIds: rows.filter((row) => row.isExcluded && row.units !== 0).map((row) => row.itemId),
+    failedItemIds: [], // there are no movements to check
+  }))
+}
+
+// ---- Changes -----------------------------------------------------------------
+
+// The change from the first to the last column. The percentage is about value.
+export function calculateChange(
+  first: { units: number; value: number | null },
+  last: { units: number; value: number | null }
+): Change {
+  const units = last.units - first.units
+  if (first.value === null || last.value === null) return { units, value: null, percent: null }
+  // Subtract whole cents, so the result is exact
+  const value = (Math.round(last.value * 100) - Math.round(first.value * 100)) / 100
+  // A percentage of zero, or of a negative value, has no useful meaning
+  return { units, value, percent: first.value > 0 ? (value / first.value) * 100 : null }
+}
+
+// ---- The table ---------------------------------------------------------------
+
+export function buildValueView(items: Item[], columns: ValueColumn[]): ValueView {
+  const sorted = [...items].sort((a, b) => a.sku.localeCompare(b.sku))
+  const balances = columns.map((column) => new Map(column.balances.map((b) => [b.itemId, b])))
+  const hasChange = columns.length > 1
+
+  const allRows = sorted.map((item) => {
+    // lib/reports.ts returns every item it was given, so each one is there
+    const cells = balances.map((byItem) => byItem.get(item.id)!)
+    return {
+      isActive: item.is_active,
+      row: {
+        itemId: item.id,
+        sku: item.sku,
+        name: item.name,
+        isExcluded: cells.some((cell) => cell.isExcluded),
+        cells,
+        change: hasChange ? calculateChange(cells[0], cells[cells.length - 1]) : null,
+      },
+    }
+  })
+
+  // The SKUs of the items that match, in the order of the table
+  const skusWhere = (matches: (itemId: string) => boolean) =>
+    sorted.filter((item) => matches(item.id)).map((item) => item.sku)
+
+  return {
+    // Leave out only items that are inactive and have no units in any column
+    rows: allRows
+      .filter(({ isActive, row }) => isActive || row.cells.some((cell) => cell.units !== 0))
+      .map(({ row }) => row),
+    totalChange: hasChange
+      ? calculateChange(columns[0].totals, columns[columns.length - 1].totals)
+      : null,
+    notes: columns.map((column, i) => ({
+      noCostItems: column.noCostItems,
+      noCostSkus: skusWhere((id) => {
+        const { isExcluded, value } = balances[i].get(id)!
+        return !isExcluded && value === null
+      }),
+      excludedSkus: skusWhere((id) => column.excludedItemIds.includes(id)),
+      failedSkus: skusWhere((id) => column.failedItemIds.includes(id)),
+    })),
+    partlyKnownSkus: hasChange
+      ? allRows
+          .filter(({ row: { isExcluded, cells } }) =>
+            !isExcluded && (cells[0].value === null) !== (cells[cells.length - 1].value === null))
+          .map(({ row }) => row.sku)
+      : [],
+  }
+}
+
+// ---- Formatting --------------------------------------------------------------
+// Adding 0 turns "minus zero" into plain zero, which would show as "-$0.00".
+// With showSign, an increase gets a plus sign.
+
+const signDisplay = (showSign: boolean) => (showSign ? 'exceptZero' : 'auto')
+
+export function formatUnits(units: number, showSign = false): string {
+  return (units + 0).toLocaleString('en-US', { signDisplay: signDisplay(showSign) })
+}
+
+export function formatDollars(dollars: number, showSign = false): string {
+  return (dollars + 0).toLocaleString('en-US', {
+    style: 'currency', currency: 'USD', signDisplay: signDisplay(showSign),
+  })
+}
+
+export function formatPercent(percent: number | null): string {
+  if (percent === null) return 'n/a'
+  const number = percent.toLocaleString('en-US', {
+    minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: 'exceptZero',
+  })
+  return `${number}%`
+}
